@@ -1,0 +1,21 @@
+# User- and account-specific configuration
+config.yaml
+
+# User-specific documentation and routing
+routing.md
+local-stores.md
+accounts/
+AGENTS.local.md
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local email dumps & temp files
+*.eml
+*.tmp
+.env

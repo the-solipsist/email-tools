@@ -1,0 +1,142 @@
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'scripts'))
+import smtp_send
+
+
+def test_parse_md_message_rfc822():
+    md = """To: recipient@example.com
+Subject: Test Subject
+Cc: cc@example.com
+
+Hello, this is the body.
+"""
+    headers, body = smtp_send.parse_md_message(md)
+    assert headers['to'] == 'recipient@example.com'
+    assert headers['subject'] == 'Test Subject'
+    assert headers['cc'] == 'cc@example.com'
+    assert body == 'Hello, this is the body.'
+
+
+def test_parse_md_message_yaml_frontmatter():
+    md = """---
+to: recipient@example.com
+subject: YAML Subject
+---
+
+Body starts here.
+"""
+    headers, body = smtp_send.parse_md_message(md)
+    assert headers['to'] == 'recipient@example.com'
+    assert headers['subject'] == 'YAML Subject'
+    assert body == 'Body starts here.'
+
+
+def test_split_smtp():
+    scheme, user, pw, host, port = smtp_send.split_smtp('smtps+plain://alice:secret@smtp.gmail.com:465')
+    assert scheme == 'smtps+plain'
+    assert user == 'alice'
+    assert pw == 'secret'
+    assert host == 'smtp.gmail.com'
+    assert port == 465
+
+
+def test_parse_parent_email():
+    with tempfile.NamedTemporaryFile('w', suffix='.eml', delete=False) as f:
+        f.write("From: sender@example.com\n")
+        f.write("To: recipient@example.com\n")
+        f.write("Subject: Original Subject\n")
+        f.write("Message-ID: <msg-123@example.com>\n")
+        f.write("Date: Wed, 18 Sep 2026 12:00:00 +0530\n")
+        f.write("\n")
+        f.write("Original body message\n")
+        temp_path = f.name
+
+    try:
+        reply_meta = smtp_send.parse_parent_email(temp_path)
+        assert reply_meta['message_id'] == '<msg-123@example.com>'
+        assert reply_meta['subject'] == 'Re: Original Subject'
+        assert 'sender@example.com' in reply_meta['to']
+        assert reply_meta['body'] == 'Original body message'
+    finally:
+        os.unlink(temp_path)
+
+
+def test_looks_like_html():
+    assert smtp_send.looks_like_html('<!DOCTYPE html><html></html>')
+    assert smtp_send.looks_like_html('  <html lang="en"><body></body></html>')
+    assert not smtp_send.looks_like_html('Hello **there**')
+    assert not smtp_send.looks_like_html('<p>inline html in markdown</p>')
+
+
+def test_build_message_html_passthrough():
+    html = '<html><body><p>Hello <b>there</b></p></body></html>'
+    msg = smtp_send.build_message({'from': 'me@example.com'}, None, ['a@example.com'], [], [],
+                                  'S', html, [], None, None, is_html=True)
+    parts = {p.get_content_type(): p.get_content() for p in msg.iter_parts()}
+    assert parts['text/html'].strip() == html
+    assert 'Hello there' in parts['text/plain']
+
+
+def test_resolve_account_from_must_match_exactly():
+    import pytest
+    accounts = {
+        'personal@gmail.com': {'from': 'Me <personal@gmail.com>', 'outgoing': 'smtps://x'},
+        'work': {'from': 'Me <me@work.org>', 'outgoing': 'smtps://y'},
+    }
+    assert smtp_send.resolve_account(accounts, from_addr='Me <me@work.org>')[0] == 'work'
+    assert smtp_send.resolve_account(accounts, from_addr='personal@gmail.com')[0] == 'personal@gmail.com'
+    with pytest.raises(SystemExit):
+        smtp_send.resolve_account(accounts, from_addr='me@work')  # substring no longer accepted
+    with pytest.raises(SystemExit):
+        smtp_send.resolve_account(accounts, account_name='nosuch')
+
+
+def test_build_message_markdown_line_breaks():
+    sig_plain = 'Yours sincerely,\nAlice Example\nalice@example.org'
+    sig_backslash = 'Yours sincerely,\\\nAlice Example\\\nalice@example.org'
+    for body in (sig_plain, sig_backslash):
+        msg = smtp_send.build_message({'from': 'me@example.com'}, None, ['a@example.com'], [], [],
+                                      'S', body, [], None, None)
+        parts = {p.get_content_type(): p.get_content() for p in msg.iter_parts()}
+        html = parts['text/html']
+        assert html.count('<br') == 2
+        assert '<br />\n<br />' not in html
+        assert '\\' not in parts['text/plain']
+
+
+def test_parse_reply_spec():
+    assert smtp_send.parse_reply_spec('work:42') == ('uid', 'work', '42', None)
+    assert smtp_send.parse_reply_spec('work:42:[Gmail]/All Mail') == (
+        'uid', 'work', '42', '[Gmail]/All Mail')
+    assert smtp_send.parse_reply_spec('<abc@mail.gmail.com>') == (
+        'msgid', None, '<abc@mail.gmail.com>', None)
+    assert smtp_send.parse_reply_spec('work:<abc@mail.gmail.com>') == (
+        'msgid', 'work', '<abc@mail.gmail.com>', None)
+    assert smtp_send.parse_reply_spec('work:<abc@mail.gmail.com>:[Gmail]/Sent Mail') == (
+        'msgid', 'work', '<abc@mail.gmail.com>', '[Gmail]/Sent Mail')
+    assert smtp_send.parse_reply_spec('/nonexistent/file.eml') is None
+
+
+def test_build_message_sets_message_id():
+    msg = smtp_send.build_message({'from': 'Alice Example <alice@example.org>'}, None,
+                                  ['a@example.com'], [], [], 'S', 'Hi', [], None, None)
+    mid = msg['Message-ID']
+    assert mid is not None
+    assert mid.startswith('<') and mid.endswith('@example.org>')
+
+
+def test_merge_reply_all_cc():
+    out = smtp_send.merge_reply_all_cc(
+        to_list=['Alice Example <alice@example.com>'],
+        cc_list=['legal@example.com'],
+        parent_recipients=[
+            'Alice <ALICE@example.com>',
+            'Me Example <me@example.org>',
+            'Bob Example <bob@example.com>',
+        ],
+        self_from='me@example.org',
+    )
+    assert out == ['legal@example.com', 'Bob Example <bob@example.com>']

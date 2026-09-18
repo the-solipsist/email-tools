@@ -1,0 +1,32 @@
+# E-mail Tooling Configuration Example
+# Copy this file to config.yaml and adjust paths and accounts for your setup.
+
+# Default timezone for interpreting --since and --until date queries
+default_timezone: "UTC"
+
+# Priority account to default to for ambiguous lookups or fallback sending
+priority_account: "personal"
+
+# Primary account roles
+account_roles:
+  official: "official@example.com"
+  personal: "personal@example.com"
+  work: "work@example.com"
+
+# Location of aerc accounts.conf (primary source of truth for accounts & auth)
+accounts_conf: "~/.config/aerc/accounts.conf"
+
+# Location of the human-only deletion secret hash
+delete_secret_hash_file: "~/.config/aerc/.delete_secret_hash"
+
+# Account name aliases (maps shorthand or topic aliases to exact aerc account keys)
+account_aliases:
+  personal: "user@example.com"
+  work: "user@work.com"
+
+# Offline local mail stores and archives
+local_stores:
+  primary:
+    path: "~/.local/share/mail/personal"
+    type: "maildir"
+    description: "Primary local Maildir mirror"

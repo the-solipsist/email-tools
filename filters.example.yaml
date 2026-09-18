@@ -1,0 +1,72 @@
+# Example Gmail filter spec for `mail filters` / scripts/gmail_filters.py.
+#
+# Copy to filters.yaml (gitignored-able, keep it out of commits if it lists real
+# addresses), edit, then:
+#   python3 scripts/gmail_filters.py filters.yaml --out /tmp/filters --print-search
+#   python3 scripts/gmail_filters.py filters.yaml --account personal --stdout
+#
+# Account keys are free-form labels (use your aerc account keys or aliases); each one
+# becomes mailFilters.<account>.xml. Order within an account is the order Gmail applies.
+#
+# Rule of thumb: create the labels in Gmail and verify forwarding addresses *before*
+# importing, since a filter that names a label/address that does not exist yet fails.
+
+accounts:
+  personal:
+
+    # Multiple senders/domains/subjects are OR-ed the way Gmail needs them.
+    - name: Receipts
+      from: [receipts@acme.com, "@bank.com", noreply@shop.example]
+      subject: [receipt, invoice, "order confirmation", "payment received"]
+      label: Receipts
+      shouldArchive: true
+
+    # Cheap newsletters and promos: file them, never let them into the inbox or spam.
+    - name: Newsletters
+      hasTheWord: 'list:news@acme.com OR list:digest@acme.com'
+      doesNotHaveTheWord: unsubscribe-failed
+      category: promotions
+      label: Newsletters
+      shouldArchive: true
+      shouldMarkAsRead: true
+      shouldNeverSpam: true
+
+    # Calendar/meeting invitations from anyone.
+    - name: Calendar invites
+      hasTheWord: 'filename:ics OR "invitation:" OR "accepted:"'
+      label: Calendar
+      shouldNeverMarkAsImportant: true
+
+    # Big attachments, sorted away from the inbox (larger than 10 MB).
+    - name: Big attachments
+      hasAttachment: true
+      size: 10M
+      sizeOperator: larger
+      label: Big files
+      shouldArchive: true
+      shouldStar: true
+
+  official:
+
+    # Always-important correspondents.
+    - name: VIP senders
+      from: [vip@client.example, "@ministry.gov.in"]
+      importance: always
+      label: VIP
+      shouldNeverSpam: true
+
+    # Triage a noisy automated sender straight to a nested label.
+    - name: CI notices
+      from: ci@build.example
+      subject: [build, deploy, pipeline]
+      label: Work/CI
+      shouldMarkAsRead: true
+
+  work:
+
+    # Anything addressed to a plus-alias, tagged and archived on arrival.
+    - name: Plus-alias
+      to: user+archive@work.example
+      label: Archived/Plus
+      shouldArchive: true
+      shouldMarkAsRead: true
