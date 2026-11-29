@@ -23,12 +23,9 @@ def test_get_priority_account():
     assert pri is not None
 
 
-def test_get_account_roles():
-    roles = config_loader.get_account_roles()
-    assert isinstance(roles, dict)
-    # If config.yaml is present, check keys
-    if roles:
-        assert 'official' in roles or 'personal' in roles or 'work' in roles
+def test_get_account_aliases():
+    aliases = config_loader.get_account_aliases()
+    assert isinstance(aliases, dict)
 
 
 def test_resolve_account_key():

@@ -59,13 +59,6 @@ def print_help():
 
 
 def cmd_routing():
-    roles = config_loader.get_account_roles()
-    if roles:
-        print("=== Primary Account Roles ===")
-        for role, acc in roles.items():
-            print(f"  {role.title():<10}: {acc}")
-        print()
-
     routing_file = os.path.join(REPO_DIR, 'routing.md')
     if not os.path.exists(routing_file):
         routing_file = os.path.join(REPO_DIR, 'routing.example.md')
@@ -78,12 +71,9 @@ def cmd_routing():
 
 
 def cmd_accounts():
-    roles = config_loader.get_account_roles()
-    if roles:
-        print("=== Primary Account Roles ===")
-        for role, acc in roles.items():
-            print(f"  {role.title():<10}: {acc}")
-        print()
+    aliases_by_account: dict[str, list[str]] = {}
+    for alias, target in config_loader.get_account_aliases().items():
+        aliases_by_account.setdefault(str(target), []).append(str(alias))
 
     accounts_conf = config_loader.get_accounts_conf_path()
     print(f"=== Configured Accounts in {accounts_conf} ===")
@@ -93,7 +83,9 @@ def cmd_accounts():
             line = line.strip()
             if line.startswith('[') and line.endswith(']'):
                 cur = line[1:-1].strip()
-                print(f"\n[{cur}]")
+                aliases = aliases_by_account.get(cur)
+                suffix = f"  (aliases: {', '.join(aliases)})" if aliases else ""
+                print(f"\n[{cur}]{suffix}")
             elif cur and '=' in line and not line.startswith('#'):
                 k, _, v = line.partition('=')
                 k = k.strip()

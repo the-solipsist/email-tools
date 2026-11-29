@@ -90,10 +90,6 @@ def get_account_aliases():
     return get_config().get('account_aliases', {})
 
 
-def get_account_roles():
-    return get_config().get('account_roles', {})
-
-
 def get_local_stores():
     return get_config().get('local_stores', {})
 
