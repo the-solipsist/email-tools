@@ -2,7 +2,7 @@
 
 A command-line and AI-agent-friendly toolkit for searching, inspecting, reading,
 sending, and safely managing email across multiple IMAP accounts and local mail
-stores (Maildir, `.eml`, mbox).
+stores (Maildir and `.eml` directory trees).
 
 Built for power users and AI coding assistants (like Antigravity / Claude / OpenCode),
 providing battle-tested tools to prevent ad-hoc, fragile email scripts.
@@ -48,6 +48,22 @@ providing battle-tested tools to prevent ad-hoc, fragile email scripts.
    - Lists for `from`/`to`/`subject`/`hasTheWord` are OR-joined the way Gmail needs (`subject: [receipt, invoice]` → `(receipt OR invoice)`); friendly aliases (`archive`, `markAsRead`, `neverSpam`, `important`, `category`) keep specs readable.
    - Validates hard: unknown keys (typos), filters with no match condition or no action, and size/importance conflicts are rejected before Gmail sees them, with `--print-search` showing the equivalent Gmail search string to test first.
    - Filters cannot be created over IMAP: import the generated file in Gmail → Settings → Filters and Blocked Addresses → Import filters (create labels and verify forwarding addresses first).
+
+---
+
+## Backend Support (Generic IMAP vs. Gmail vs. Offline Maildir)
+
+| Feature / Tool | Generic IMAP | Gmail / Workspace (`X-GM-EXT-1`) | Offline Maildir / `.eml` |
+|---|---|---|---|
+| **Search (`mail search`)** | `--subject`, `--from`, `--body`, `--since`, `--until`, `--folder` (defaults to `INBOX`), multi-account `all` & `--exclude` | Same, plus **`-q` / `--query` (`X-GM-RAW` full Gmail syntax)**, server-side UTF-8 word search, and **`[Gmail]/All Mail` default folder** | `maildir_search.py` (`--subject`, `--from`, `--body`, `--since`, `--until`, `--dedupe`, `--copy`); no credentials or network needed |
+| **Read (`mail read`)** | Read by UID or `<Message-ID>` (`INBOX` default), `--json`, `--html`, `--raw`, `--extract-attach` | Same, with **`[Gmail]/All Mail` default folder** | Read any local `.eml` file (`mail read /path/to/msg.eml`) |
+| **Full thread (`mail thread` / `read_mail.py --thread`)** | Falls back to single message with a warning | **Gmail-specific** (`X-GM-THRID` fetches entire conversation chronologically) | Not supported |
+| **Latest N (`mail latest`)** | Fetches newest N messages by UID (`INBOX` default) | Same | Not supported |
+| **Send & reply (`send-mail` / `mail send`)** | Any SMTP server; `--reply` by `ACCOUNT:UID` or `<Message-ID>` uses parent's `References`; `--save-draft` appends to `\Drafts`; auto-saves sent copy to `\Sent` for non-Gmail relays | Same, plus **Gmail-specific `X-GM-THRID` union** to reconstruct full `References` chains even when mailers drop them; `[Gmail]/All Mail` default for `--reply` | `--reply /path/to/parent.eml` works offline using the `.eml`'s own `References` |
+| **Safe delete (`imap_delete.py`)** | UID-verified `UID EXPUNGE` (requires `UIDPLUS`, RFC 4315); `--dry-run`, `--setup-secret`, `--verify-secret` | Same (note: deleting from `INBOX` or a label only removes that label; deleting from Trash/Spam is permanent) | Not supported (read-only) |
+| **Filter XML (`gmail_filters.py`)** | Not supported | **Gmail-specific** (generates `mailFilters.<account>.xml` for manual import) | Not applicable |
+
+> **Note on `mbox`:** Single-file `mbox` archives are **not** directly supported by `maildir_search.py` (which scans Maildir `cur/`/`new/` directories and `.eml` trees). Convert `mbox` archives to Maildir (e.g. via `mb2md`) to search them with this toolkit.
 
 ---
 
