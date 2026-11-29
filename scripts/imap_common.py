@@ -26,7 +26,7 @@ import config_loader
 imaplib._MAXLINE = 40_000_000  # type: ignore
 
 DATE_FMT = '%d-%b-%Y'
-HEADER_FIELDS = 'SUBJECT FROM DATE MESSAGE-ID'
+HEADER_FIELDS = 'SUBJECT FROM TO CC DATE MESSAGE-ID'
 # Bytes of each message fetched for client-side --body regex matching; text
 # parts come first in practically all mail, attachments after.
 BODY_PEEK_BYTES = 512 * 1024

@@ -158,6 +158,8 @@ def _search_one_account(acc_key, account, args, since, until, tz, multi):
                 'folder': folder,
                 'date': ic.decode(msg['Date']),
                 'from': ic.decode(msg['From']),
+                'to': ic.decode(msg['To']),
+                'cc': ic.decode(msg['Cc']),
                 'subject': ic.decode(msg['Subject']),
                 'message_id': ic.decode(msg['Message-ID']),
                 '_dt': ic.message_datetime(msg, tz),

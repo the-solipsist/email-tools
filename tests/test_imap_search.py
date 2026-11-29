@@ -59,3 +59,37 @@ def test_resolve_accounts_errors(monkeypatch):
         imap_search.resolve_accounts('all', exclude=['nosuch'], accounts=SAMPLE_ACCOUNTS)
     with pytest.raises(SystemExit):
         imap_search.resolve_accounts('work', exclude=['work'], accounts=SAMPLE_ACCOUNTS)
+
+
+def test_search_account_includes_to_and_cc(monkeypatch):
+    import argparse
+    import email
+
+    import imap_common as ic
+
+    assert 'TO' in ic.HEADER_FIELDS.split()
+    assert 'CC' in ic.HEADER_FIELDS.split()
+
+    raw_msg = email.message_from_bytes(
+        b'From: Alice <alice@example.com>\r\n'
+        b'To: Bob <bob@anekaanta.in>\r\n'
+        b'Cc: Carol <carol@anekaanta.org>\r\n'
+        b'Subject: Hello\r\n'
+        b'Date: Mon, 01 Jan 2026 10:00:00 +0000\r\n'
+        b'Message-ID: <1@example.com>\r\n\r\n'
+    )
+    fake = FakeIMAP({}, caps={'IMAP4REV1'})
+    monkeypatch.setattr(ic, 'connect', lambda account: fake)
+    monkeypatch.setattr(ic, 'select', lambda imap, folder, readonly=True: '1')
+    monkeypatch.setattr(ic, 'search', lambda *a, **kw: [('42', raw_msg)])
+
+    args = argparse.Namespace(
+        query=None, folder=None, subject=None, from_=None,
+        body=None, limit=None, copy=None,
+    )
+    items = imap_search._search_one_account(
+        'work', {'source': 'imaps://w@imap.example.com'}, args, None, None, None, False,
+    )
+    assert len(items) == 1
+    assert items[0]['to'] == 'Bob <bob@anekaanta.in>'
+    assert items[0]['cc'] == 'Carol <carol@anekaanta.org>'
