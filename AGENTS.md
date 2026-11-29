@@ -31,7 +31,9 @@ Sending is available via the `send-mail` command (`~/.local/bin/send-mail` /
 Simply draft a Markdown (`.md`) file and invoke `send-mail`.
 
 When given a `.md` file, `send-mail` automatically compiles and sends it as **both HTML**
-(rendered via pandoc and styled for email clients) and **clean plain text** (`multipart/alternative`).
+(wrapped in a minimal HTML5 document via pandoc) and **formatted plain text** (`multipart/alternative`,
+rendered via `pandoc -d scripts/plain_email.yaml` with `scripts/md_plain.py` as a pure-Python fallback:
+`*bold*`, `_italic_`, Setext headings, numbered reference links, space-aligned tables, and unwrapped paragraphs).
 
 ### Line breaks
 

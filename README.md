@@ -29,8 +29,8 @@ providing battle-tested tools to prevent ad-hoc, fragile email scripts.
 
 3. **Markdown/HTML Email Sending (`send-mail` / `smtp_send.py`)**:
    - Write emails in Markdown (or raw HTML: `.html` file or `--html`) with RFC 822 headers or YAML frontmatter.
-   - Automatically compiles to `multipart/alternative` (clean plain text + styled HTML via pandoc).
-   - Full support for `--reply` and `--reply-all` with RFC 822 threading headers (`In-Reply-To`, `References`) and quotation blocks.
+   - Automatically compiles to `multipart/alternative`: a minimal HTML5 document via pandoc plus formatted plain text (`scripts/plain_email.yaml` + `scripts/plain_email.lua`, with pure-Python `scripts/md_plain.py` fallback — `*bold*`, `_italic_`, Setext headings, numbered reference links, space-aligned tables, and unwrapped paragraphs).
+   - Full support for `--reply` and `--reply-all` with RFC 5322 threading headers (`In-Reply-To`, `References`) and quotation blocks.
 
 4. **Human-Gated Safe Deletion (`imap_delete.py`)**:
    - AI agents are strictly restricted to `--dry-run` previews.
@@ -72,7 +72,7 @@ providing battle-tested tools to prevent ad-hoc, fragile email scripts.
 ### Requirements
 
 - **Python 3.12+** and **PyYAML** (or **[`uv`](https://docs.astral.sh/uv/)**, which manages the Python environment and dev tools automatically via `uv sync`).
-- **[`pandoc`](https://pandoc.org/)** on `PATH` — required for Markdown ↔ HTML compilation in `send-mail` and HTML rendering in `read_mail.py`.
+- **[`pandoc`](https://pandoc.org/)** on `PATH` — used for Markdown ↔ HTML compilation in `send-mail` and HTML rendering in `read_mail.py` (`scripts/md_plain.py` provides a pure-Python Markdown → plaintext email converter/fallback if `pandoc` is not installed).
 - **`~/.config/aerc/accounts.conf`** — account endpoints and credential commands are read in [aerc](https://aerc-mail.org/)'s INI format (installing `aerc` itself is optional, though convenient as an interactive companion client).
 - **[`pass`](https://www.passwordstore.org/)** *(recommended)* — or any CLI credential manager invoked via `source-cred-cmd` / `outgoing-cred-cmd` in `accounts.conf`.
 - **[`notmuch`](https://notmuchmail.org/)** *(optional)* — for fast full-text indexing of local Maildir archives.
