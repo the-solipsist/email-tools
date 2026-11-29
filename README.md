@@ -52,6 +52,14 @@ providing battle-tested tools to prevent ad-hoc, fragile email scripts.
 
 ## Getting Started
 
+### Requirements
+
+- **Python 3.12+** and **PyYAML** (or **[`uv`](https://docs.astral.sh/uv/)**, which manages the Python environment and dev tools automatically via `uv sync`).
+- **[`pandoc`](https://pandoc.org/)** on `PATH` — required for Markdown ↔ HTML compilation in `send-mail` and HTML rendering in `read_mail.py`.
+- **`~/.config/aerc/accounts.conf`** — account endpoints and credential commands are read in [aerc](https://aerc-mail.org/)'s INI format (installing `aerc` itself is optional, though convenient as an interactive companion client).
+- **[`pass`](https://www.passwordstore.org/)** *(recommended)* — or any CLI credential manager invoked via `source-cred-cmd` / `outgoing-cred-cmd` in `accounts.conf`.
+- **[`notmuch`](https://notmuchmail.org/)** *(optional)* — for fast full-text indexing of local Maildir archives.
+
 ### 1. Configuration
 
 1. Copy the example configuration:
@@ -72,8 +80,20 @@ Configure your private passphrase (at least 8 characters) for interactive deleti
 python3 scripts/imap_delete.py --setup-secret
 ```
 This stores a salted scrypt hash in `~/.config/aerc/.delete_secret_hash` (mode `0600`).
+You can test that you still remember your passphrase without connecting to IMAP:
+```bash
+python3 scripts/imap_delete.py --verify-secret
+```
 Secrets set up before the switch to scrypt still work, but you are prompted to re-run
 `--setup-secret` to upgrade them.
+
+### 3. Optional: Symlink into `~/.local/bin`
+
+Use **symlinks** (not hardlinks, so scripts resolve sibling modules cleanly):
+```bash
+ln -sf "$PWD/scripts/mail_cli.py" ~/.local/bin/mail
+ln -sf "$PWD/scripts/smtp_send.py" ~/.local/bin/send-mail
+```
 
 ---
 
@@ -87,21 +107,21 @@ Secrets set up before the switch to scrypt still work, but you are prompted to r
 # List configured accounts (credentials redacted)
 ./scripts/mail accounts
 
-# Search live IMAP
-./scripts/mail search personal --subject "receipt" --since 2024-01-01 --json
+# Search all configured IMAP accounts in parallel (default; All Mail on Gmail)
+./scripts/mail search -q 'from:example.com OR to:example.com'
+./scripts/mail search --exclude archive --subject "receipt" --since 2024-01-01 --json
 
-# Search with full Gmail syntax (from:, has:attachment, larger:10M, label:, list:, OR, ...)
-./scripts/mail search personal -q 'from:(amazon.in OR flipkart.com) has:attachment larger:5M' \
-  --folder "[Gmail]/All Mail" --json
+# Search one or more specific accounts (single alias or comma-separated list)
+./scripts/mail search personal,work -q 'from:(shop.example OR store.example) has:attachment larger:5M' --json
 
 # Search offline local archive (a configured IMAP account with the same alias wins;
 # --local forces the offline store)
-./scripts/mail search zimbra --subject "conference" --since 2018
-./scripts/mail search --local cis --subject "conference" --since 2018
+./scripts/mail search archive --subject "conference" --since 2018
+./scripts/mail search --local work --subject "conference" --since 2018
 
 # Read and inspect an email (.eml or IMAP message)
 ./scripts/mail read /path/to/message.eml
-./scripts/mail read personal 12345 --folder INBOX   # 12345 = UID from search
+./scripts/mail read personal 12345 --folder "[Gmail]/All Mail"   # 12345 = UID from search
 
 # Read the text of the last N messages in one step (newest first)
 ./scripts/mail latest personal -n 5
@@ -111,9 +131,12 @@ Secrets set up before the switch to scrypt still work, but you are prompted to r
 ./scripts/mail send draft.md --dry-run
 ./scripts/mail send draft.md
 
-# Reply to an email: parent is a .eml, or a live message as ACCOUNT:UID[:FOLDER]
+# Reply to an email (reply-all is default; pass --reply-sender to reply to sender only):
+# Prefer live IMAP by Message-ID; falls back to ACCOUNT:UID[:FOLDER] or local .eml
+./scripts/mail send --reply "<abc@mail.gmail.com>" reply_draft.md
+./scripts/mail send --reply "official:<abc@mail.gmail.com>" --reply-sender reply_draft.md
+./scripts/mail send --reply "official:35393" reply_draft.md
 ./scripts/mail send --reply /path/to/parent.eml reply_draft.md
-./scripts/mail send --reply "official:35393:[Gmail]/All Mail" reply_draft.md
 
 # Preview deletion target set (dry-run)
 ./scripts/mail delete personal --subject "Spam subject" --dry-run
@@ -135,8 +158,9 @@ AI coding agents working in this repository must follow the instructions in [AGE
 
 ## Running Tests
 
-Requires Python 3.12+, PyYAML, and `pandoc` on `PATH`. Run lint, type checks
-(`ty`/`pyrefly` if installed), and the test suite with:
+Requires [`uv`](https://docs.astral.sh/uv/) and `pandoc` on `PATH`. Sync the dev environment
+and run lint (`ruff`), type checks (`ty`, `pyrefly`), and `pytest` with:
 ```bash
+uv sync
 ./scripts/check
 ```
