@@ -1,9 +1,9 @@
--- Pandoc Lua filter to render Markdown as clean plaintext email (RFC 3676 /
--- useplaintext.email / Mozilla Structured Text conventions):
+-- Pandoc Lua filter to format Markdown as clean plaintext email:
 --   - *bold*, _italic_, `code`
 --   - Setext headings (=== for H1, --- for H2+)
---   - Numbered reference links [1] collected at the bottom
---   - Tables, lists, blockquotes handled cleanly by pandoc's plain writer
+--   - Numbered reference links [1] collected at the bottom; <url> and <email> kept
+--   - Blockquotes prefixed with > / >>
+--   - Tables and lists rendered cleanly by pandoc's plain writer (unwrapped)
 
 local refs = {}
 local ref_index = {}
