@@ -2,6 +2,7 @@
 name = "email-tools"
 version = "0.1.0"
 description = "CLI and AI-agent toolkit for searching, reading, sending and safely deleting mail"
+license = "GPL-3.0-or-later"
 requires-python = ">=3.12"
 dependencies = ["pyyaml"]
 # Also needs the `pandoc` binary on PATH (Markdown<->HTML for send-mail / read_mail).

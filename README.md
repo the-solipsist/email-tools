@@ -185,3 +185,11 @@ and run lint (`ruff`), type checks (`ty`, `pyrefly`), and `pytest` with:
 uv sync
 ./scripts/check
 ```
+
+---
+
+## License
+
+Copyright (C) 2026 Pranesh Prakash.
+
+This project is licensed under the [GNU General Public License v3.0 or later](COPYING.md) (`GPL-3.0-or-later`).
