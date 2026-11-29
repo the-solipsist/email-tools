@@ -581,6 +581,38 @@ def merge_reply_all_cc(to_list, cc_list, parent_recipients, self_from=''):
     return out
 
 
+_ATTACH_HINT_RE = re.compile(
+    r'\b(attached|attachment|attachments|attaching|enclosed|enclosing|pfa)\b',
+    re.IGNORECASE,
+)
+
+
+def mentions_attachment(body, is_html=False):
+    """Return True if non-quoted body text appears to promise an attachment."""
+    if not body:
+        return False
+    text = html_to_plain(body) if is_html else body
+    unquoted = '\n'.join(line for line in text.splitlines() if not line.lstrip().startswith('>'))
+    return bool(_ATTACH_HINT_RE.search(unquoted))
+
+
+def check_send_safety(to_list, auto_cc_count, body, attach_files, self_from='',
+                      is_html=False, allow_self=False, no_attach_check=False,
+                      confirm_many=False, max_auto_cc=5):
+    """Return a list of safety issues (empty if safe to send)."""
+    issues = []
+    self_addr = _email_addr(self_from) if self_from else ''
+    if not allow_self and self_addr and to_list and all(_email_addr(x) == self_addr for x in to_list):
+        issues.append(f'To: only addresses yourself ({self_addr}); pass --allow-self if intended')
+    if not no_attach_check and not attach_files and mentions_attachment(body, is_html=is_html):
+        issues.append('body mentions an attachment but no files are attached; '
+                      'pass --attach FILE or --no-attach-check')
+    if not confirm_many and auto_cc_count > max_auto_cc:
+        issues.append(f'reply-all automatically added {auto_cc_count} Cc recipient(s) '
+                      f'(limit {max_auto_cc}); pass --confirm-many-recipients or --reply-sender')
+    return issues
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -617,6 +649,12 @@ def main():
                     help='Write .eml to stdout instead of sending')
     ap.add_argument('--no-save-sent', action='store_true',
                     help='Skip filing a copy in Sent via IMAP')
+    ap.add_argument('--allow-self', action='store_true',
+                    help='Allow sending when To: only addresses yourself')
+    ap.add_argument('--no-attach-check', action='store_true',
+                    help='Skip the "body mentions attachment without --attach" safety check')
+    ap.add_argument('--confirm-many-recipients', action='store_true',
+                    help='Allow reply-all when it automatically adds more than 5 Cc recipients')
     args = ap.parse_args()
 
     accounts = parse_accounts(ACCOUNTS_CONF)
@@ -706,10 +744,12 @@ def main():
         sys.exit('error: recipient (--to or "To:" in file) is required')
 
     cc_list = parse_address_list(args.cc) or parse_address_list(file_headers.get('cc'))
+    explicit_cc_count = len(cc_list)
     hdr_reply_all = str(file_headers.get('reply-all', '')).strip().lower()
     reply_all_disabled = args.reply_sender or hdr_reply_all in ('false', 'no', '0')
     if parent and not reply_all_disabled:
         cc_list = merge_reply_all_cc(to_list, cc_list, parent['all_recipients'], self_from=self_addr)
+    auto_cc_count = max(0, len(cc_list) - explicit_cc_count)
 
     bcc_list = parse_address_list(args.bcc) or parse_address_list(file_headers.get('bcc'))
 
@@ -754,6 +794,20 @@ def main():
         _, my_email = email.utils.parseaddr(account['from'])
         if my_email:
             cc_list = [c for c in cc_list if my_email.lower() not in c.lower()]
+
+    effective_from = from_ or account.get('from', '')
+    safety_issues = check_send_safety(
+        to_list, auto_cc_count, md_body, attach_files,
+        self_from=effective_from, is_html=is_html,
+        allow_self=args.allow_self, no_attach_check=args.no_attach_check,
+        confirm_many=args.confirm_many_recipients,
+    )
+    if safety_issues:
+        if args.dry_run:
+            for issue in safety_issues:
+                print(f'warning: {issue}', file=sys.stderr)
+        else:
+            sys.exit('safety error: ' + '; '.join(safety_issues))
 
     # Build multipart/alternative (plain + HTML) message
     msg = build_message(account, from_, to_list, cc_list, bcc_list, subject,

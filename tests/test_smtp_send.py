@@ -167,3 +167,38 @@ def test_build_message_sets_local_date():
                                   ['a@example.com'], [], [], 'S', 'Hi', [], None, None)
     assert msg['Date'] is not None
     assert not msg['Date'].endswith('-0000')
+
+
+def test_mentions_attachment_ignores_quoted_lines():
+    assert smtp_send.mentions_attachment('Please find attached the invoice.')
+    assert smtp_send.mentions_attachment('PFA the report.')
+    assert not smtp_send.mentions_attachment('Sounds good, thanks!\n\n> Please find attached the file.')
+
+
+def test_check_send_safety():
+    # Self-only To
+    issues = smtp_send.check_send_safety(
+        ['me@example.org'], 0, 'Hi', [], self_from='Me <me@example.org>',
+    )
+    assert any('yourself' in i for i in issues)
+    assert smtp_send.check_send_safety(
+        ['me@example.org'], 0, 'Hi', [], self_from='Me <me@example.org>', allow_self=True,
+    ) == []
+
+    # Forgot attachment
+    issues = smtp_send.check_send_safety(
+        ['alice@example.com'], 0, 'See the attached PDF.', [], self_from='me@example.org',
+    )
+    assert any('attachment' in i for i in issues)
+    assert smtp_send.check_send_safety(
+        ['alice@example.com'], 0, 'See the attached PDF.', ['/tmp/x.pdf'], self_from='me@example.org',
+    ) == []
+
+    # Reply-all blast radius (>5 auto-added Cc)
+    issues = smtp_send.check_send_safety(
+        ['alice@example.com'], 6, 'Hi', [], self_from='me@example.org',
+    )
+    assert any('reply-all' in i for i in issues)
+    assert smtp_send.check_send_safety(
+        ['alice@example.com'], 6, 'Hi', [], self_from='me@example.org', confirm_many=True,
+    ) == []
