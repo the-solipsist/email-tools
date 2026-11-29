@@ -188,19 +188,35 @@ def format_fzf_lines(items, backend):
     return lines
 
 
-def select_pager():
-    """Pick the best word-wrapping reader/pager for interactive email viewing.
+def _find_aerc_filter(name):
+    for d in ('/usr/lib/aerc/filters', '/usr/libexec/aerc/filters', '/usr/local/libexec/aerc/filters'):
+        p = os.path.join(d, name)
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return None
 
-    Order: $MAIL_PAGER > glow (Markdown renderer + pager, word-wrapping +
-    preserved newlines) > fold -s | less -R (word-wrapping) > $PAGER / less -R.
+
+def select_pager():
+    """Pick the best fast, word-wrapping reader/pager for interactive email viewing.
+
+    Order:
+      1. $MAIL_PAGER (explicit override)
+      2. aerc's `wrap -w 100 | colorize` + `less -R` (preserves '> ' quote prefixes, ~6ms)
+      3. `fold -s -w 100 | less -R` (universal word-wrapping fallback, ~2ms)
+      4. $PAGER / `less -R`
     Returns (pager_cmd, preview_filter_cmd_or_None).
     """
     env_pager = os.environ.get('MAIL_PAGER')
     if env_pager:
         return env_pager, None
-    if shutil.which('glow'):
-        return 'glow -p -n -w 100 -', 'glow -n -s auto -w 100 -'
     base_pager = os.environ.get('PAGER') or 'less -R'
+    wrap = _find_aerc_filter('wrap')
+    colorize = _find_aerc_filter('colorize')
+    if wrap:
+        filt = f'{shlex.quote(wrap)} -w 100'
+        if colorize:
+            filt = f'{filt} | {shlex.quote(colorize)}'
+        return f'{filt} | {base_pager}', filt
     if shutil.which('fold'):
         return f'fold -s -w 100 | {base_pager}', 'fold -s -w 100'
     return base_pager, None

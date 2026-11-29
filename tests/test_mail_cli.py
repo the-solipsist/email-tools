@@ -80,13 +80,20 @@ def test_format_fzf_lines():
 def test_select_pager(monkeypatch):
     import shutil
     monkeypatch.delenv('MAIL_PAGER', raising=False)
-    monkeypatch.setattr(shutil, 'which', lambda cmd: '/usr/bin/glow' if cmd == 'glow' else None)
-    pager, preview = mail_cli.select_pager()
-    assert pager == 'glow -p -n -w 100 -'
-    assert preview == 'glow -n -s auto -w 100 -'
-
-    monkeypatch.setattr(shutil, 'which', lambda cmd: '/usr/bin/fold' if cmd == 'fold' else None)
     monkeypatch.delenv('PAGER', raising=False)
+
+    # Prefer aerc wrap + colorize when installed
+    monkeypatch.setattr(
+        mail_cli, '_find_aerc_filter',
+        lambda name: f'/usr/lib/aerc/filters/{name}',
+    )
+    pager, preview = mail_cli.select_pager()
+    assert pager == '/usr/lib/aerc/filters/wrap -w 100 | /usr/lib/aerc/filters/colorize | less -R'
+    assert preview == '/usr/lib/aerc/filters/wrap -w 100 | /usr/lib/aerc/filters/colorize'
+
+    # Fall back to fold -s when aerc filters aren't present
+    monkeypatch.setattr(mail_cli, '_find_aerc_filter', lambda name: None)
+    monkeypatch.setattr(shutil, 'which', lambda cmd: '/usr/bin/fold' if cmd == 'fold' else None)
     pager, preview = mail_cli.select_pager()
     assert pager == 'fold -s -w 100 | less -R'
     assert preview == 'fold -s -w 100'
