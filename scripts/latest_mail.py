@@ -23,19 +23,6 @@ import imap_common as ic
 import read_mail
 
 
-def message_headers(msg):
-    return {
-        'Subject': str(msg.get('Subject', '')),
-        'From': str(msg.get('From', '')),
-        'To': str(msg.get('To', '')),
-        'Cc': str(msg.get('Cc', '')),
-        'Date': str(msg.get('Date', '')),
-        'Message-ID': str(msg.get('Message-ID', '')),
-        'In-Reply-To': str(msg.get('In-Reply-To', '')),
-        'References': str(msg.get('References', '')),
-    }
-
-
 def fetch_latest(imap, count, folder='INBOX'):
     """Return (uidvalidity, [(uid, raw_bytes)]) for the newest `count` messages."""
     uidvalidity = ic.select(imap, folder, readonly=True)
@@ -52,48 +39,23 @@ def fetch_latest(imap, count, folder='INBOX'):
 def message_to_dict(uid, raw, account, folder, uidvalidity, include_html=False):
     msg = ic.parse(raw)
     parts = read_mail.parse_message_parts(msg)
-    item = {
+    data = read_mail.format_message_dict(msg, parts, include_html=include_html)
+    return {
         'account': account,
         'uid': uid,
         'uidvalidity': uidvalidity,
         'folder': folder,
-        'headers': message_headers(msg),
-        'body': parts['rendered'],
-        'has_html': bool(parts['html']),
-        'attachments': [
-            {'filename': a['filename'], 'content_type': a['content_type'], 'size': a['size']}
-            for a in parts['attachments']
-        ],
+        **data,
     }
-    if include_html:
-        item['html_body'] = parts['html']
-    return item
 
 
 def format_message(index, uid, raw, include_html=False):
     msg = ic.parse(raw)
     parts = read_mail.parse_message_parts(msg)
-    headers = message_headers(msg)
-
-    lines = [
-        f'[{index}] UID {uid}',
-        f"Subject:    {headers['Subject']}",
-        f"From:       {headers['From']}",
-        f"To:         {headers['To']}",
-    ]
-    if headers['Cc']:
-        lines.append(f"Cc:         {headers['Cc']}")
-    lines.append(f"Date:       {headers['Date']}")
-    if headers['Message-ID']:
-        lines.append(f"Message-ID: {headers['Message-ID']}")
-    if parts['attachments']:
-        att = ', '.join(f"{a['filename']} ({a['size']} bytes)" for a in parts['attachments'])
-        lines.append(f'Attachments: {att}')
-
-    lines += ['', '=' * 70, '']
-    body = parts['html'] if include_html and parts['html'] else parts['rendered']
-    lines.append(str(body))
-    return '\n'.join(lines)
+    headers = read_mail.format_message_dict(msg, parts)['headers']
+    return f'[{index}] UID {uid}\n' + read_mail.format_message_text(
+        headers, parts, show_html=include_html
+    )
 
 
 def main():

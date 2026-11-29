@@ -185,24 +185,29 @@ def format_message_dict(msg, parts, include_html=False, uid=None):
     return data
 
 
-def print_message_text(headers, parts, show_html=False):
-    print(f"Subject:    {headers['Subject']}")
-    print(f"From:       {headers['From']}")
-    print(f"To:         {headers['To']}")
+def format_message_text(headers, parts, show_html=False):
+    lines = [
+        f"Subject:    {headers['Subject']}",
+        f"From:       {headers['From']}",
+        f"To:         {headers['To']}",
+    ]
     if headers['Cc']:
-        print(f"Cc:         {headers['Cc']}")
-    print(f"Date:       {headers['Date']}")
+        lines.append(f"Cc:         {headers['Cc']}")
+    lines.append(f"Date:       {headers['Date']}")
     if headers['Message-ID']:
-        print(f"Message-ID: {headers['Message-ID']}")
+        lines.append(f"Message-ID: {headers['Message-ID']}")
     if parts['attachments']:
         att_str = ', '.join(f"{a['filename']} ({a['size']} bytes)" for a in parts['attachments'])
-        print(f"Attachments: {att_str}")
+        lines.append(f"Attachments: {att_str}")
 
-    print('\n' + '=' * 70 + '\n')
-    if show_html and parts['html']:
-        print(parts['html'])
-    else:
-        print(parts['rendered'])
+    lines += ['', '=' * 70, '']
+    body = parts['html'] if show_html and parts['html'] else parts['rendered']
+    lines.append(str(body))
+    return '\n'.join(lines)
+
+
+def print_message_text(headers, parts, show_html=False):
+    print(format_message_text(headers, parts, show_html=show_html))
 
 
 def main():
