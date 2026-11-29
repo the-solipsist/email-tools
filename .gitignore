@@ -20,3 +20,7 @@ htmlcov/
 *.eml
 *.tmp
 .env
+
+# Gmail filter specs and generated XML
+filters.yaml
+mailFilters*.xml
