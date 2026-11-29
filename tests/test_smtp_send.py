@@ -202,3 +202,32 @@ def test_check_send_safety():
     assert smtp_send.check_send_safety(
         ['alice@example.com'], 6, 'Hi', [], self_from='me@example.org', confirm_many=True,
     ) == []
+
+
+def test_save_to_drafts(monkeypatch):
+    import imap_common
+
+    appended = []
+
+    class DraftIMAP:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def list(self):
+            return 'OK', [b'(\\HasNoChildren \\Drafts) "/" "[Gmail]/Drafts"']
+
+        def append(self, mailbox, flags, date_time, message):
+            appended.append((mailbox, flags, message))
+            return 'OK', [b'APPEND completed']
+
+    monkeypatch.setattr(imap_common, 'connect', lambda acct: DraftIMAP())
+    msg = smtp_send.build_message({'from': 'me@example.org'}, None,
+                                  ['a@example.com'], [], [], 'Draft', 'Hello', [], None, None)
+    folder = smtp_send.save_to_drafts({'source': 'imaps://u@imap.gmail.com'}, msg)
+    assert folder == '[Gmail]/Drafts'
+    assert len(appended) == 1
+    assert appended[0][0] == '"[Gmail]/Drafts"'
+    assert '\\Draft' in appended[0][1]

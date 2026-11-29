@@ -551,6 +551,26 @@ def save_to_sent(account, msg):
     print(f'saved to {sent}')
 
 
+def save_to_drafts(account, msg):
+    """APPEND a composed message to the account's Drafts folder (\\Drafts) over IMAP."""
+    import imaplib
+    import time
+
+    import imap_common
+    if not account.get('source', '').startswith('imap'):
+        sys.exit('error: --save-draft requires an IMAP source in accounts.conf')
+    if 'Date' not in msg:
+        msg['Date'] = email.utils.formatdate(localtime=True)
+    imap = imap_common.connect(account)
+    with imap:
+        drafts = imap_common.find_special_folder(imap, '\\Drafts', 'Drafts')
+        typ, _ = imap.append(imap_common.quote_mailbox(drafts), '(\\Draft \\Seen)',
+                             imaplib.Time2Internaldate(time.time()), msg.as_bytes())
+        if typ != 'OK':
+            sys.exit(f'error: IMAP APPEND to {drafts!r} failed')
+    return drafts
+
+
 def _email_addr(s):
     return (email.utils.parseaddr(s)[1] or s).strip().lower()
 
@@ -647,6 +667,8 @@ def main():
     ap.add_argument('--from', dest='from_', help='Override From header / email address')
     ap.add_argument('--dry-run', action='store_true',
                     help='Write .eml to stdout instead of sending')
+    ap.add_argument('--save-draft', '--draft', dest='save_draft', action='store_true',
+                    help='Save composed message to the account\'s IMAP Drafts folder instead of sending')
     ap.add_argument('--no-save-sent', action='store_true',
                     help='Skip filing a copy in Sent via IMAP')
     ap.add_argument('--allow-self', action='store_true',
@@ -786,7 +808,7 @@ def main():
 
     # Resolve account config
     account_name, account = resolve_account(accounts, account_key, from_)
-    if 'outgoing' not in account:
+    if not args.save_draft and not args.dry_run and 'outgoing' not in account:
         sys.exit(f'error: account "{account_name}" has no outgoing SMTP configured in {ACCOUNTS_CONF}')
 
     # Filter own email from cc_list if reply-all
@@ -803,7 +825,7 @@ def main():
         confirm_many=args.confirm_many_recipients,
     )
     if safety_issues:
-        if args.dry_run:
+        if args.dry_run or args.save_draft:
             for issue in safety_issues:
                 print(f'warning: {issue}', file=sys.stderr)
         else:
@@ -816,6 +838,11 @@ def main():
 
     if args.dry_run:
         sys.stdout.buffer.write(msg.as_bytes())
+        return
+
+    if args.save_draft:
+        drafts = save_to_drafts(account, msg)
+        print(f'saved draft to {drafts} via [{account_name}]')
         return
 
     scheme, user, _, host, port = split_smtp(account['outgoing'])
