@@ -32,20 +32,27 @@ import email.utils
 import mimetypes
 import os
 import re
-import shutil
 import smtplib
 import ssl
 import subprocess
 import sys
 import urllib.parse
 
-try:
-    import yaml
-except ImportError:
-    yaml = None
-
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import config_loader
+import mail_format
+
+# Re-export formatting helpers so existing callers and tests stay compatible.
+format_reply_quote_header = mail_format.format_reply_quote_header
+gmail_quote_style = mail_format.gmail_quote_style
+html_to_plain = mail_format.html_to_plain
+insert_html_quote = mail_format.insert_html_quote
+looks_like_html = mail_format.looks_like_html
+markdown_to_html = mail_format.markdown_to_html
+markdown_to_plain = mail_format.markdown_to_plain
+parse_md_message = mail_format.parse_md_message
+quote_to_html = mail_format.quote_to_html
+wrap_html_document = mail_format.wrap_html_document
 
 ACCOUNTS_CONF = config_loader.get_accounts_conf_path()
 resolve_account_key = config_loader.resolve_account_key
@@ -116,54 +123,6 @@ def resolve_account(accounts, account_name=None, from_addr=None):
     sys.exit('error: could not determine account and no default outgoing account found')
 
 
-def parse_md_message(content):
-    """Extract headers/frontmatter from markdown, returning (headers_dict, clean_body)."""
-    headers = {}
-    body = content
-
-    # 1. YAML frontmatter (between --- and ---)
-    m_yaml = re.match(r'^---\s*\n(.*?)\n---\s*\n(.*)$', content, re.DOTALL)
-    if m_yaml:
-        header_text, body = m_yaml.group(1), m_yaml.group(2)
-        if yaml:
-            try:
-                parsed = yaml.safe_load(header_text)
-                if isinstance(parsed, dict):
-                    for k, v in parsed.items():
-                        headers[k.lower().replace('_', '-')] = v
-                    return headers, body.strip()
-            except Exception:
-                pass
-        for line in header_text.splitlines():
-            k, _, v = line.partition(':')
-            if k and v:
-                headers[k.strip().lower().replace('_', '-')] = v.strip()
-        return headers, body.strip()
-
-    # 2. RFC 822 style headers at the top of the file
-    m_rfc = re.match(r'^(([A-Za-z\-]+:[^\n]*\n)+)\s*\n(.*)$', content, re.DOTALL)
-    if m_rfc:
-        header_text, body = m_rfc.group(1), m_rfc.group(3)
-        for line in header_text.splitlines():
-            k, _, v = line.partition(':')
-            if k and v:
-                key = k.strip().lower().replace('_', '-')
-                val = v.strip()
-                if key in ('attach', 'attachment', 'attachments', 'cc', 'to', 'bcc', 'references'):
-                    if key in headers:
-                        if isinstance(headers[key], list):
-                            headers[key].append(val)
-                        else:
-                            headers[key] = [headers[key], val]
-                    else:
-                        headers[key] = val
-                else:
-                    headers[key] = val
-        return headers, body.strip()
-
-    return headers, body.strip()
-
-
 def to_list_helper(val):
     if not val:
         return []
@@ -190,63 +149,6 @@ def parse_address_list(val):
     return out
 
 
-PLAIN_EMAIL_DEFAULTS = os.path.join(
-    os.path.dirname(os.path.realpath(__file__)), 'plain_email.yaml'
-)
-
-
-def markdown_to_html(md):
-    # hard_line_breaks: in email, a newline is a line break. Without it,
-    # signature blocks ("Warm regards,\nName\nTitle") collapse into one line.
-    proc = subprocess.run(['pandoc', '-f', 'markdown+hard_line_breaks', '-t', 'html5'],
-                          input=md, capture_output=True, text=True)
-    if proc.returncode != 0:
-        sys.exit(f'error: pandoc conversion failed: {proc.stderr.strip()}')
-    return proc.stdout
-
-
-def markdown_to_plain(md):
-    """Render Markdown as clean plaintext email (pandoc + plain_email.yaml, fallback to md_plain.py)."""
-    if shutil.which('pandoc') is None:
-        import md_plain
-        return md_plain.markdown_to_plain(md)
-    proc = subprocess.run(
-        ['pandoc', '-d', PLAIN_EMAIL_DEFAULTS],
-        input=md, capture_output=True, text=True,
-    )
-    if proc.returncode != 0:
-        sys.exit(f'error: pandoc conversion failed: {proc.stderr.strip()}')
-    return proc.stdout
-
-
-def html_to_plain(html):
-    proc = subprocess.run(['pandoc', '-f', 'html', '-t', 'plain', '--wrap=none'],
-                          input=html, capture_output=True, text=True)
-    if proc.returncode != 0:
-        sys.exit(f'error: pandoc conversion failed: {proc.stderr.strip()}')
-    return proc.stdout
-
-
-def looks_like_html(body):
-    return bool(re.match(r'\s*<(!doctype\s+html|html)[\s>]', body, re.IGNORECASE))
-
-
-def wrap_html_document(body_html):
-    """Wrap an HTML fragment in a minimal HTML5 email document."""
-    return (
-        '<!DOCTYPE html>\n'
-        '<html lang="en">\n'
-        '<head>\n'
-        '<meta charset="utf-8">\n'
-        '<meta name="viewport" content="width=device-width, initial-scale=1.0">\n'
-        '</head>\n'
-        '<body>\n'
-        f'{body_html.rstrip()}\n'
-        '</body>\n'
-        '</html>\n'
-    )
-
-
 def connect_smtp(host, port, scheme):
     """Open an SMTP connection with verified TLS (implicit TLS or STARTTLS)."""
     ctx = ssl.create_default_context()
@@ -255,14 +157,6 @@ def connect_smtp(host, port, scheme):
     smtp = smtplib.SMTP(host, port)
     smtp.starttls(context=ctx)
     return smtp
-
-
-def insert_html_quote(html, quote_html):
-    """Insert quote_html just before </body> if present, else append it."""
-    m = re.search(r'</body\s*>', html, re.IGNORECASE)
-    if m:
-        return html[:m.start()] + quote_html + '\n' + html[m.start():]
-    return f'{html}\n{quote_html}'
 
 
 def gmail_thread_message_ids(imap, uid):
@@ -409,93 +303,6 @@ def parse_parent_email(path, default_account=None):
         'date': date,
         'body': body_text.strip(),
     }
-
-
-def format_reply_quote_header(from_str, date_str):
-    """Format quoted reply header as: <email> [YYYY-MM-DD HH:MM +-offset]:"""
-    _, email_addr = email.utils.parseaddr(from_str)
-    if not email_addr:
-        email_addr = from_str.strip('<>')
-
-    formatted_date = ''
-    if date_str:
-        try:
-            dt = email.utils.parsedate_to_datetime(date_str)
-            offset_str = dt.strftime('%z')
-            formatted_date = dt.strftime(f'%Y-%m-%d %H:%M {offset_str}')
-        except Exception:
-            formatted_date = date_str.strip()
-
-    if formatted_date:
-        return f'<{email_addr}> [{formatted_date}]:'
-    return f'<{email_addr}>:'
-
-
-def gmail_quote_style(html):
-    """Restyle blockquotes preceded by an attribution paragraph into Gmail's native quote markup."""
-    # Match <email> [date] attribution generated by pandoc
-    m = re.search(
-        r'<p>\s*<a\s+href=[\'"]mailto:([^\'"]+)[\'"][^>]*>\s*\1\s*</a>\s*'
-        r'(\[\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+[+-]\d{4}\]:?)\s*</p>\s*<blockquote>',
-        html, re.DOTALL | re.IGNORECASE
-    )
-    if m:
-        addr, date = m.group(1), m.group(2)
-        attr = f'&lt;<a href="mailto:{addr}">{addr}</a>&gt; {date}'
-    else:
-        m = re.search(
-            r'<p>((?:(?!</p>).)*?(?:\[\d{4}-\d{2}-\d{2}[^\]]*\]|On\s+.*?wrote|wrote\s*:)(?:(?!</p>).)*?)</p>\s*<blockquote>',
-            html, re.DOTALL | re.IGNORECASE
-        )
-        if not m:
-            return html
-        attr = m.group(1).strip()
-
-    new = (
-        '<div class="gmail_quote">\n'
-        f'<div dir="ltr" class="gmail_attr">{attr}<br></div>\n'
-        '<blockquote class="gmail_quote" style="margin:0px 0px 0px '
-        '0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex">\n'
-    )
-    res = html[:m.start()] + new + html[m.end():]
-    return res.replace('</blockquote>', '</blockquote>\n</div>', 1)
-
-
-def quote_to_html(quote_md):
-    """Render a reply quote (attribution line, blank, then '> ' lines) as Gmail quote HTML.
-
-    Built directly rather than through pandoc: the parent's text is plain and
-    already carries its own '>' markers, which Markdown would reflow into one
-    paragraph of literal '&gt;'. Existing '>' depth becomes nested blockquotes
-    and every line break is kept.
-    """
-    import html as htmllib
-    intro, _, rest = quote_md.partition('\n\n')
-    attr = htmllib.escape(intro.strip())
-    attr = re.sub(r'&lt;([^\s&;@]+@[^\s&;]+)&gt;',
-                  r'&lt;<a href="mailto:\1">\1</a>&gt;', attr, count=1)
-    style = ('margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);'
-             'padding-left:1ex')
-    out, depth = [], 0
-    for line in rest.splitlines():
-        m = re.match(r'((?:>[ \t]?)+)', line)
-        d = m.group(1).count('>') if m else 0
-        text = line[m.end():] if m else line
-        # The outer '> ' we added is the base level (1); deeper ones nest.
-        want = max(d - 1, 0)
-        while depth < want:
-            out.append(f'<blockquote class="gmail_quote" style="{style}">')
-            depth += 1
-        while depth > want:
-            out.append('</blockquote>')
-            depth -= 1
-        out.append(htmllib.escape(text) + '<br>')
-    out.append('</blockquote>' * depth)
-    body = '\n'.join(out)
-    return ('<div class="gmail_quote">\n'
-            f'<div dir="ltr" class="gmail_attr">{attr}<br></div>\n'
-            f'<blockquote class="gmail_quote" style="{style}">\n{body}\n'
-            '</blockquote>\n</div>\n')
 
 
 def build_message(account, from_, to_list, cc_list, bcc_list, subject, body, files,
