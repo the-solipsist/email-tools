@@ -8,7 +8,13 @@ dependencies = ["pyyaml"]
 # Also needs the `pandoc` binary on PATH (Markdown<->HTML for send-mail / read_mail).
 
 [dependency-groups]
-dev = ["pytest", "ruff", "ty", "pyrefly"]
+dev = [
+    "pytest",
+    "ruff",
+    "ty",
+    "pyrefly",
+    "types-pyyaml>=6.0.12.20261122",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
