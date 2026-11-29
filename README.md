@@ -15,9 +15,10 @@ providing battle-tested tools to prevent ad-hoc, fragile email scripts.
    - `mail routing` — view account roles and service mappings.
    - `mail accounts` — inspect configured accounts and local stores (passwords redacted).
    - `mail search` — search live IMAP accounts or offline local stores.
-   - `mail read` — inspect `.eml` files or live IMAP messages as clean text, HTML, or JSON.
+   - `mail read` — inspect `.eml` files or live IMAP messages (by UID or Message-ID) as clean text, HTML, or JSON.
+   - `mail thread` — read an entire Gmail thread chronologically in one command.
    - `mail latest` — read the text of the last N messages in one step (newest first).
-   - `mail send` — draft in Markdown or raw HTML; sends HTML + plain text with threading.
+   - `mail send` — draft in Markdown or raw HTML; sends HTML + plain text with threading (or `--save-draft` to IMAP Drafts).
    - `mail delete` — preview deletions with `--dry-run`; mutating deletion requires human PIN.
 
 2. **Search Strategy (IMAP First)**:

@@ -72,8 +72,9 @@ EOF
 # 2. Preview rendered email (optional dry-run):
 send-mail --dry-run /tmp/email.md
 
-# 3. Send:
+# 3. Send (or save to IMAP Drafts for human review):
 send-mail /tmp/email.md
+send-mail --save-draft /tmp/email.md
 
 # 4. Reply to a thread (auto-threads In-Reply-To, References, reply-all by default, and Gmail quotes):
 #    Prefer live IMAP by Message-ID (folder-independent, portable across clients):
@@ -199,8 +200,12 @@ python3 scripts/read_mail.py /path/to/email.eml
 # 2. Output as structured JSON:
 python3 scripts/read_mail.py /path/to/email.eml --json
 
-# 3. Read directly from a live IMAP account by UID (as printed by imap_search.py):
-python3 scripts/read_mail.py personal 12345 --folder "[Gmail]/All Mail"
+# 3. Read directly from a live IMAP account by UID or Message-ID (defaults to All Mail on Gmail):
+python3 scripts/read_mail.py personal 12345
+python3 scripts/read_mail.py work "<abc@mail.gmail.com>"
+
+# 3b. Read an entire Gmail thread chronologically in one step:
+./scripts/mail thread work "<abc@mail.gmail.com>"
 
 # 4. Extract all attachments into a directory:
 python3 scripts/read_mail.py /path/to/email.eml --extract-attach /tmp/attachments/

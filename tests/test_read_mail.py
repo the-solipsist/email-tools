@@ -48,3 +48,29 @@ def test_parse_message_parts_with_attachment():
     assert len(parts['attachments']) == 1
     assert parts['attachments'][0]['filename'] == 'report.pdf'
     assert parts['attachments'][0]['size'] == len(b'fake pdf content')
+
+
+def test_default_folder_gmail_vs_other():
+    sys.path.insert(0, os.path.dirname(__file__))
+    from fake_imap import FakeIMAP
+
+    gmail = FakeIMAP({}, caps={'IMAP4REV1', 'X-GM-EXT-1'})
+    other = FakeIMAP({}, caps={'IMAP4REV1'})
+    assert read_mail.default_folder(gmail) == '[Gmail]/All Mail'
+    assert read_mail.default_folder(other) == 'INBOX'
+
+
+def test_resolve_uid_numeric_and_msgid():
+    sys.path.insert(0, os.path.dirname(__file__))
+    from fake_imap import FakeIMAP
+
+    msg = EmailMessage()
+    msg['Subject'] = 'Hello'
+    msg['From'] = 'alice@example.com'
+    msg['Date'] = 'Mon, 01 Jan 2026 10:00:00 +0000'
+    msg['Message-ID'] = '<abc@example.com>'
+    msg.set_content('Body')
+
+    imap = FakeIMAP({'42': msg})
+    assert read_mail.resolve_uid(imap, '42', '[Gmail]/All Mail') == '42'
+    assert read_mail.resolve_uid(imap, '<abc@example.com>', '[Gmail]/All Mail') == '42'
