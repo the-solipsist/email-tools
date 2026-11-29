@@ -1,0 +1,7 @@
+# Pandoc defaults for rendering Markdown into clean plaintext email.
+# Usage: pandoc -d scripts/plain_email.yaml draft.md
+from: markdown+hard_line_breaks
+to: plain
+wrap: none
+filters:
+  - ${.}/plain_email.lua

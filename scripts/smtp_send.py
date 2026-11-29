@@ -189,11 +189,27 @@ def parse_address_list(val):
     return out
 
 
+PLAIN_EMAIL_DEFAULTS = os.path.join(
+    os.path.dirname(os.path.realpath(__file__)), 'plain_email.yaml'
+)
+
+
 def markdown_to_html(md):
     # hard_line_breaks: in email, a newline is a line break. Without it,
     # signature blocks ("Warm regards,\nName\nTitle") collapse into one line.
     proc = subprocess.run(['pandoc', '-f', 'markdown+hard_line_breaks', '-t', 'html5'],
                           input=md, capture_output=True, text=True)
+    if proc.returncode != 0:
+        sys.exit(f'error: pandoc conversion failed: {proc.stderr.strip()}')
+    return proc.stdout
+
+
+def markdown_to_plain(md):
+    """Render Markdown as clean plaintext email via pandoc + plain_email.yaml."""
+    proc = subprocess.run(
+        ['pandoc', '-d', PLAIN_EMAIL_DEFAULTS],
+        input=md, capture_output=True, text=True,
+    )
     if proc.returncode != 0:
         sys.exit(f'error: pandoc conversion failed: {proc.stderr.strip()}')
     return proc.stdout
@@ -506,7 +522,7 @@ def build_message(account, from_, to_list, cc_list, bcc_list, subject, body, fil
         # appear in the plain-text part.
         clean_body = re.sub(r'\\+\r?\n', '\n', body)
         html_body = gmail_quote_style(markdown_to_html(clean_body))
-        plain_text = clean_body
+        plain_text = markdown_to_plain(clean_body)
         if quote_md:
             html_body = f'{html_body.rstrip()}\n{quote_to_html(quote_md)}'
             plain_text = f'{plain_text.strip()}\n\n{quote_md}'

@@ -279,3 +279,32 @@ def test_connect_smtp_uses_verified_ssl_context(monkeypatch):
         assert isinstance(ctx, ssl.SSLContext)
         assert ctx.check_hostname is True
         assert ctx.verify_mode == ssl.CERT_REQUIRED
+
+
+def test_markdown_to_plain_email_formatting():
+    md = (
+        '# Main Title\n\n'
+        'Here is **bold**, *italic*, and `code`, plus a [link](https://example.com/a) '
+        'and a [repeat](https://example.com/a), bare <https://example.org>, '
+        'and email <alice@example.org>.\n\n'
+        '## Details\n\n'
+        '| Col A | Col B |\n'
+        '|---|---|\n'
+        '| foo | bar |\n\n'
+        '> Quoted text with **emphasis**.\n\n'
+        'Regards,\n'
+        'Alice'
+    )
+    plain = smtp_send.markdown_to_plain(md)
+    assert 'Main Title\n==========' in plain
+    assert 'Details\n-------' in plain
+    assert '*bold*' in plain and '**bold**' not in plain
+    assert '_italic_' in plain
+    assert '`code`' in plain
+    assert 'link [1]' in plain and 'repeat [1]' in plain
+    assert '[1]: https://example.com/a' in plain
+    assert '<https://example.org>' in plain
+    assert '<alice@example.org>' in plain and 'mailto:' not in plain
+    assert '|' not in plain and 'Col A' in plain and 'foo' in plain
+    assert '> Quoted text with *emphasis*.' in plain
+    assert 'Regards,\nAlice' in plain
