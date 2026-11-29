@@ -100,3 +100,24 @@ def test_select_pager(monkeypatch):
 
     monkeypatch.setenv('MAIL_PAGER', 'custom-pager')
     assert mail_cli.select_pager() == ('custom-pager', None)
+
+
+def test_run_script_dispatches_in_process(monkeypatch):
+    import importlib
+    import sys
+    import types
+
+    import pytest
+
+    seen = []
+
+    def fake_main():
+        seen.append(list(sys.argv))
+
+    fake_mod = types.SimpleNamespace(main=fake_main)
+    monkeypatch.setattr(importlib, 'import_module', lambda name: fake_mod if name == 'read_mail' else None)
+
+    with pytest.raises(SystemExit) as exc:
+        mail_cli.run_script('read_mail.py', ['--json', 'msg.eml'])
+    assert exc.value.code == 0
+    assert seen and seen[0][1:] == ['--json', 'msg.eml']

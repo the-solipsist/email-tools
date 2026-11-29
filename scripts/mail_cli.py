@@ -44,6 +44,7 @@ Usage Examples:
     python3 scripts/mail_cli.py filters filters.yaml --out /tmp/filters --print-search
 """
 import argparse
+import importlib
 import json
 import os
 import re
@@ -291,8 +292,18 @@ def run_interactive_search(backend, target, rest):
 
 
 def run_script(name, args):
-    proc = subprocess.run([sys.executable, os.path.join(SCRIPT_DIR, name)] + args)
-    sys.exit(proc.returncode)
+    """Dispatch a sibling script in-process without spawning a second Python interpreter."""
+    if SCRIPT_DIR not in sys.path:
+        sys.path.insert(0, SCRIPT_DIR)
+    mod_name = os.path.splitext(name)[0]
+    mod = importlib.import_module(mod_name)
+    prev_argv = sys.argv
+    sys.argv = [os.path.join(SCRIPT_DIR, name)] + list(args)
+    try:
+        mod.main()
+    finally:
+        sys.argv = prev_argv
+    sys.exit(0)
 
 
 def build_parser():
