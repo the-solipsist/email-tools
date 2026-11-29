@@ -27,6 +27,7 @@ Usage:
         --subject "Hello" --body-file message.md
 """
 import argparse
+import email.policy
 import email.utils
 import mimetypes
 import os
@@ -555,7 +556,8 @@ def save_to_sent(account, msg):
             print('warning: no \\Sent folder found; sent copy not saved', file=sys.stderr)
             return
         typ, _ = imap.append(imap_common.quote_mailbox(sent), '\\Seen',
-                             imaplib.Time2Internaldate(time.time()), msg.as_bytes())
+                             imaplib.Time2Internaldate(time.time()),
+                             msg.as_bytes(policy=email.policy.SMTP))
         if typ != 'OK':
             print('warning: IMAP APPEND failed; sent copy not saved', file=sys.stderr)
             return
@@ -576,7 +578,8 @@ def save_to_drafts(account, msg):
     with imap:
         drafts = imap_common.find_special_folder(imap, '\\Drafts', 'Drafts')
         typ, _ = imap.append(imap_common.quote_mailbox(drafts), '(\\Draft \\Seen)',
-                             imaplib.Time2Internaldate(time.time()), msg.as_bytes())
+                             imaplib.Time2Internaldate(time.time()),
+                             msg.as_bytes(policy=email.policy.SMTP))
         if typ != 'OK':
             sys.exit(f'error: IMAP APPEND to {drafts!r} failed')
     return drafts

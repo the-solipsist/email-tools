@@ -231,6 +231,8 @@ def test_save_to_drafts(monkeypatch):
     assert len(appended) == 1
     assert appended[0][0] == '"[Gmail]/Drafts"'
     assert '\\Draft' in appended[0][1]
+    assert b'\r\n' in appended[0][2]
+    assert b'\n' not in appended[0][2].replace(b'\r\n', b'')
 
 
 def test_connect_smtp_uses_verified_ssl_context(monkeypatch):
