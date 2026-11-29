@@ -109,11 +109,7 @@ def parse_message_parts(msg):
     }
 
 
-def default_folder(imap):
-    """Default folder to read from: All Mail on Gmail, INBOX otherwise."""
-    if imap_common.is_gmail(imap):
-        return imap_common.find_special_folder(imap, '\\All', '[Gmail]/All Mail')
-    return 'INBOX'
+default_folder = imap_common.default_folder
 
 
 def resolve_uid(imap, ident, folder):
@@ -133,23 +129,7 @@ def fetch_thread_uids(imap, uid):
         print('warning: --thread requires Gmail (X-GM-THRID); showing single message',
               file=sys.stderr)
         return [uid]
-    typ, data = imap.uid('FETCH', str(uid), '(X-GM-THRID)')
-    if typ != 'OK' or not data:
-        return [uid]
-    thrid = None
-    for item in data:
-        blob = item[0] if isinstance(item, tuple) else item
-        if isinstance(blob, bytes):
-            m = re.search(rb'X-GM-THRID\s+(\d+)', blob)
-            if m:
-                thrid = m.group(1).decode()
-                break
-    if not thrid:
-        return [uid]
-    typ, sdata = imap.uid('SEARCH', None, 'X-GM-THRID', thrid)
-    if typ != 'OK' or not sdata or not sdata[0]:
-        return [uid]
-    return [u.decode() for u in sdata[0].split()]
+    return imap_common.gmail_thread_uids(imap, uid) or [uid]
 
 
 def fetch_from_imap(account_name, ident, folder=None, thread=False):

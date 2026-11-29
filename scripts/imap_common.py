@@ -176,6 +176,61 @@ def find_special_folder(imap, flag, default=None):
     return default
 
 
+def default_folder(imap):
+    """Default folder to read/search: All Mail on Gmail, INBOX otherwise."""
+    if is_gmail(imap):
+        return find_special_folder(imap, '\\All', '[Gmail]/All Mail')
+    return 'INBOX'
+
+
+def gmail_thread_uids(imap, uid, select_all_mail=False):
+    """Return all UIDs in the same Gmail thread as `uid`, or [] if unavailable."""
+    if not is_gmail(imap):
+        return []
+    typ, data = imap.uid('FETCH', str(uid), '(X-GM-THRID)')
+    if typ != 'OK' or not data:
+        return []
+    thrid = None
+    for item in data:
+        blob = item[0] if isinstance(item, tuple) else item
+        if isinstance(blob, bytes):
+            m = re.search(rb'X-GM-THRID\s+(\d+)', blob)
+            if m:
+                thrid = m.group(1).decode()
+                break
+    if not thrid:
+        return []
+    if select_all_mail:
+        select(imap, find_special_folder(imap, '\\All', '[Gmail]/All Mail'), readonly=True)
+    typ, sdata = imap.uid('SEARCH', None, 'X-GM-THRID', thrid)
+    if typ != 'OK' or not sdata or not sdata[0]:
+        return []
+    return [u.decode() for u in sdata[0].split()]
+
+
+def append_message(account, special_flag, flags, raw_bytes, default=None):
+    """APPEND raw RFC 5322 bytes to the folder carrying `special_flag`.
+
+    Returns the target folder name, or raises ValueError / RuntimeError on failure.
+    """
+    import time
+
+    if not account.get('source', '').startswith('imap'):
+        raise ValueError('account has no IMAP source')
+    imap = connect(account)
+    with imap:
+        folder = find_special_folder(imap, special_flag, default)
+        if not folder:
+            raise LookupError(f'no {special_flag} folder found')
+        typ, _ = imap.append(
+            quote_mailbox(folder), flags,
+            imaplib.Time2Internaldate(time.time()), raw_bytes,
+        )
+        if typ != 'OK':
+            raise RuntimeError(f'IMAP APPEND to {folder!r} failed')
+    return folder
+
+
 # --- search ------------------------------------------------------------------
 
 def is_plain(pattern, ascii_only=False):

@@ -273,15 +273,9 @@ def gmail_thread_message_ids(imap, uid):
     """
     import imap_common
     try:
-        if not imap_common.is_gmail(imap):
+        uids = imap_common.gmail_thread_uids(imap, uid, select_all_mail=True)
+        if not uids:
             return []
-        typ, data = imap.uid('FETCH', uid, '(X-GM-THRID)')
-        m = re.search(rb'X-GM-THRID (\d+)', b' '.join(x if isinstance(x, bytes) else x[0] for x in data))
-        if typ != 'OK' or not m:
-            return []
-        thrid = m.group(1).decode()
-        imap_common.select(imap, '[Gmail]/All Mail', readonly=True)
-        uids = imap_common.uid_search(imap, ['X-GM-THRID', thrid])
         found = []
         for _u, hdr in imap_common.fetch_headers(imap, uids):
             mid = (hdr.get('Message-ID') or '').strip()
@@ -319,9 +313,7 @@ def parse_reply_spec(spec):
 
 def _default_reply_folder(imap):
     import imap_common
-    if imap_common.is_gmail(imap):
-        return imap_common.find_special_folder(imap, '\\All', '[Gmail]/All Mail')
-    return 'INBOX'
+    return imap_common.default_folder(imap)
 
 
 def parse_parent_email(path, default_account=None):
@@ -574,52 +566,32 @@ def save_to_sent(account, msg):
     Skipped with a warning when the account has no IMAP source.
     """
     import imaplib
-    import time
 
     import imap_common
-    if not account.get('source', '').startswith('imap'):
-        print('warning: no IMAP source; sent copy not saved', file=sys.stderr)
-        return
     if 'Date' not in msg:
         msg['Date'] = email.utils.formatdate(localtime=True)
     try:
-        imap = imap_common.connect(account)
-    except (SystemExit, OSError, imaplib.IMAP4.error) as e:
-        print(f'warning: IMAP login failed ({e}); sent copy not saved', file=sys.stderr)
+        sent = imap_common.append_message(
+            account, '\\Sent', '\\Seen', msg.as_bytes(policy=email.policy.SMTP),
+        )
+    except (SystemExit, OSError, imaplib.IMAP4.error, ValueError, LookupError, RuntimeError) as e:
+        print(f'warning: {e}; sent copy not saved', file=sys.stderr)
         return
-    with imap:
-        sent = imap_common.find_special_folder(imap, '\\Sent')
-        if not sent:
-            print('warning: no \\Sent folder found; sent copy not saved', file=sys.stderr)
-            return
-        typ, _ = imap.append(imap_common.quote_mailbox(sent), '\\Seen',
-                             imaplib.Time2Internaldate(time.time()),
-                             msg.as_bytes(policy=email.policy.SMTP))
-        if typ != 'OK':
-            print('warning: IMAP APPEND failed; sent copy not saved', file=sys.stderr)
-            return
     print(f'saved to {sent}')
 
 
 def save_to_drafts(account, msg):
     """APPEND a composed message to the account's Drafts folder (\\Drafts) over IMAP."""
-    import imaplib
-    import time
-
     import imap_common
-    if not account.get('source', '').startswith('imap'):
-        sys.exit('error: --save-draft requires an IMAP source in accounts.conf')
     if 'Date' not in msg:
         msg['Date'] = email.utils.formatdate(localtime=True)
-    imap = imap_common.connect(account)
-    with imap:
-        drafts = imap_common.find_special_folder(imap, '\\Drafts', 'Drafts')
-        typ, _ = imap.append(imap_common.quote_mailbox(drafts), '(\\Draft \\Seen)',
-                             imaplib.Time2Internaldate(time.time()),
-                             msg.as_bytes(policy=email.policy.SMTP))
-        if typ != 'OK':
-            sys.exit(f'error: IMAP APPEND to {drafts!r} failed')
-    return drafts
+    try:
+        return imap_common.append_message(
+            account, '\\Drafts', '(\\Draft \\Seen)',
+            msg.as_bytes(policy=email.policy.SMTP), default='Drafts',
+        )
+    except (ValueError, LookupError, RuntimeError) as e:
+        sys.exit(f'error: {e}')
 
 
 def _email_addr(s):

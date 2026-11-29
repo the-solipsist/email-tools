@@ -54,12 +54,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import config_loader
 import imap_common as ic
 
-
-def default_folder(imap):
-    """Default folder to search: All Mail on Gmail, INBOX otherwise."""
-    if ic.is_gmail(imap):
-        return ic.find_special_folder(imap, '\\All', '[Gmail]/All Mail')
-    return 'INBOX'
+default_folder = ic.default_folder
 
 
 def _split_csv(items):
