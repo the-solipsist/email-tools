@@ -22,8 +22,6 @@ ignore = ["E501", "E402"]
 
 [tool.ty.environment]
 extra-paths = ["scripts", "tests"]
-python = "/usr/bin/python3"
 
 [tool.pyrefly]
 search-path = ["scripts", "tests"]
-python-interpreter-path = "/usr/bin/python3"

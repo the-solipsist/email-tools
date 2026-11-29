@@ -39,7 +39,7 @@ import urllib.parse
 try:
     import yaml
 except ImportError:
-    yaml = None  # type: ignore
+    yaml = None
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import config_loader
