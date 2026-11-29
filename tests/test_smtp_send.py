@@ -231,3 +231,34 @@ def test_save_to_drafts(monkeypatch):
     assert len(appended) == 1
     assert appended[0][0] == '"[Gmail]/Drafts"'
     assert '\\Draft' in appended[0][1]
+
+
+def test_connect_smtp_uses_verified_ssl_context(monkeypatch):
+    import smtplib
+    import ssl
+
+    seen = []
+
+    class FakeSSL:
+        def __init__(self, host, port, context=None):
+            seen.append(('ssl', host, port, context))
+
+    class FakePlain:
+        def __init__(self, host, port):
+            seen.append(('plain', host, port, None))
+
+        def starttls(self, context=None):
+            seen.append(('starttls', None, None, context))
+
+    monkeypatch.setattr(smtplib, 'SMTP_SSL', FakeSSL)
+    monkeypatch.setattr(smtplib, 'SMTP', FakePlain)
+
+    smtp_send.connect_smtp('smtp.example.com', 465, 'smtps+plain')
+    smtp_send.connect_smtp('smtp.example.com', 587, 'smtp+plain')
+
+    ssl_ctx = seen[0][3]
+    starttls_ctx = seen[2][3]
+    for ctx in (ssl_ctx, starttls_ctx):
+        assert isinstance(ctx, ssl.SSLContext)
+        assert ctx.check_hostname is True
+        assert ctx.verify_mode == ssl.CERT_REQUIRED

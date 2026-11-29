@@ -32,6 +32,7 @@ import mimetypes
 import os
 import re
 import smtplib
+import ssl
 import subprocess
 import sys
 import urllib.parse
@@ -207,6 +208,16 @@ def html_to_plain(html):
 
 def looks_like_html(body):
     return bool(re.match(r'\s*<(!doctype\s+html|html)[\s>]', body, re.IGNORECASE))
+
+
+def connect_smtp(host, port, scheme):
+    """Open an SMTP connection with verified TLS (implicit TLS or STARTTLS)."""
+    ctx = ssl.create_default_context()
+    if 'smtps' in scheme or port == 465:
+        return smtplib.SMTP_SSL(host, port, context=ctx)
+    smtp = smtplib.SMTP(host, port)
+    smtp.starttls(context=ctx)
+    return smtp
 
 
 def insert_html_quote(html, quote_html):
@@ -847,11 +858,7 @@ def main():
 
     scheme, user, _, host, port = split_smtp(account['outgoing'])
     password = smtp_password(account)
-    if 'smtps' in scheme or port == 465:
-        smtp = smtplib.SMTP_SSL(host, port)
-    else:
-        smtp = smtplib.SMTP(host, port)
-        smtp.starttls()
+    smtp = connect_smtp(host, port, scheme)
     with smtp:
         smtp.login(user, password)
         smtp.send_message(msg)
