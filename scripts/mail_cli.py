@@ -215,7 +215,7 @@ def run_interactive_search(backend, target, rest):
     lines = format_fzf_lines(items, backend)
     py = shlex.quote(sys.executable)
     reader = shlex.quote(os.path.join(SCRIPT_DIR, 'read_mail.py'))
-    pager = '${PAGER:-less}'
+    pager = os.environ.get('PAGER') or 'less'
 
     if backend == 'imap':
         read_cmd = f'{py} {reader} {{2}} {{3}} --folder {{4}}'
