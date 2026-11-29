@@ -188,6 +188,12 @@ uv sync
 
 ---
 
+## AI Use Note
+
+Much of the code, tests, and documentation in this repository was drafted and refined with the assistance of multiple AI models (including DS 4.1 Flash, Claude Opus 5.5, Gemini 4 Neon, and others), under human direction, review, and testing.
+
+---
+
 ## License
 
 Copyright (C) 2026 Pranesh Prakash.
