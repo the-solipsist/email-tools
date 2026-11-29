@@ -10,6 +10,7 @@ Subcommands:
     send        Send Markdown or HTML emails (multipart HTML + plain text) with threading
     delete      Safely delete emails (agents: --dry-run only; human confirms with PIN)
     filters     Generate Gmail-importable filter XML from a YAML/JSON spec
+    folders     List IMAP folders/labels for an account
     routing     Show which topic, service, or correspondent lives in which account
     accounts    List configured accounts and local stores
 
@@ -322,6 +323,8 @@ def build_parser():
     sp.add_argument('rest', nargs=argparse.REMAINDER)
     sub.add_parser('thread', add_help=False,
                    help='read an entire Gmail thread chronologically (read_mail.py --thread)')
+    sub.add_parser('folders', aliases=['labels'], add_help=False,
+                   help='list IMAP folders/labels (imap_search.py --list-folders)')
     for name, aliases in (('read', ['view']), ('latest', ['last', 'tail']),
                           ('send', ['compose']), ('delete', []), ('filters', ['filter'])):
         p = sub.add_parser(name, aliases=aliases, add_help=False,
@@ -331,7 +334,8 @@ def build_parser():
 
 
 CANONICAL = {'topics': 'routing', 'list': 'accounts', 'view': 'read',
-             'last': 'latest', 'tail': 'latest', 'compose': 'send'}
+             'last': 'latest', 'tail': 'latest', 'compose': 'send',
+             'labels': 'folders'}
 
 
 def main(argv=None):
@@ -339,8 +343,13 @@ def main(argv=None):
     # Passthrough commands skip our parser so their own --help etc. reach the script.
     if argv and argv[0] == 'thread':
         run_script('read_mail.py', ['--thread'] + argv[1:])
+        return
+    if argv and CANONICAL.get(argv[0], argv[0]) == 'folders':
+        run_script('imap_search.py', ['--list-folders'] + argv[1:])
+        return
     if argv and CANONICAL.get(argv[0], argv[0]) in PASSTHROUGH:
         run_script(PASSTHROUGH[CANONICAL.get(argv[0], argv[0])], argv[1:])
+        return
     if argv and argv[0] == 'search' and argv[1:] and argv[1:] not in (['-h'], ['--help']):
         target, local, interactive, rest = parse_search_args(argv[1:])
         if local and target.strip().lower() == 'all':

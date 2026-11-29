@@ -121,3 +121,15 @@ def test_run_script_dispatches_in_process(monkeypatch):
         mail_cli.run_script('read_mail.py', ['--json', 'msg.eml'])
     assert exc.value.code == 0
     assert seen and seen[0][1:] == ['--json', 'msg.eml']
+
+
+def test_folders_and_labels_dispatch(monkeypatch):
+    calls = []
+    monkeypatch.setattr(mail_cli, 'run_script', lambda script, argv: calls.append((script, argv)))
+
+    mail_cli.main(['folders', 'anekaanta'])
+    mail_cli.main(['labels', 'anekaanta'])
+    assert calls == [
+        ('imap_search.py', ['--list-folders', 'anekaanta']),
+        ('imap_search.py', ['--list-folders', 'anekaanta']),
+    ]
