@@ -10,6 +10,9 @@ Usage:
     # First-time setup: configure your secret passphrase (stored as a scrypt hash)
     python3 scripts/imap_delete.py --setup-secret
 
+    # Verify you still remember your secret passphrase (no IMAP connection)
+    python3 scripts/imap_delete.py --verify-secret
+
     # Dry-run: search and list messages that would be deleted (does not delete)
     python3 scripts/imap_delete.py personal --subject "Spam subject" --dry-run
 
@@ -131,6 +134,13 @@ def verify_secret(tty_out):
               file=tty_out, flush=True)
 
 
+def verify_secret_interactive():
+    _tty_in, tty_out = require_interactive_human()
+    verify_secret(tty_out)
+    print('Deletion secret verified.', file=tty_out, flush=True)
+    sys.exit(0)
+
+
 def fingerprint(msg):
     return tuple(ic.decode(msg[h]) for h in ('Message-ID', 'Date', 'From', 'Subject'))
 
@@ -196,6 +206,8 @@ def main():
     ap.add_argument('account', nargs='?', help='aerc account key or alias')
     ap.add_argument('--setup-secret', action='store_true',
                     help='set up or change the human-only deletion secret')
+    ap.add_argument('--verify-secret', action='store_true',
+                    help='test whether you remember the deletion secret (no IMAP connection)')
     ap.add_argument('--folder', default='INBOX', help='folder to delete from (default: INBOX)')
     ap.add_argument('--subject', help='regex for Subject')
     ap.add_argument('--from', dest='from_', help='regex for From')
@@ -213,8 +225,11 @@ def main():
     if args.setup_secret:
         setup_secret()
 
+    if args.verify_secret:
+        verify_secret_interactive()
+
     if not args.account:
-        ap.error('account is required (unless using --setup-secret)')
+        ap.error('account is required (unless using --setup-secret or --verify-secret)')
 
     if not any([args.subject, args.from_, args.message_id, args.since, args.until]):
         sys.exit('Safety error: At least one filter (--subject, --from, --message-id, --since, --until) is required.')
