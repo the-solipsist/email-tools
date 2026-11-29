@@ -75,3 +75,21 @@ def test_format_fzf_lines():
     ]
     md_lines = mail_cli.format_fzf_lines(md_items, 'maildir')
     assert md_lines == ['1\t/tmp/a.eml\t<a@x>\tMon, 01 Jan 2026\tAlice\tLocal']
+
+
+def test_select_pager(monkeypatch):
+    import shutil
+    monkeypatch.delenv('MAIL_PAGER', raising=False)
+    monkeypatch.setattr(shutil, 'which', lambda cmd: '/usr/bin/glow' if cmd == 'glow' else None)
+    pager, preview = mail_cli.select_pager()
+    assert pager == 'glow -p -n -w 100 -'
+    assert preview == 'glow -n -s auto -w 100 -'
+
+    monkeypatch.setattr(shutil, 'which', lambda cmd: '/usr/bin/fold' if cmd == 'fold' else None)
+    monkeypatch.delenv('PAGER', raising=False)
+    pager, preview = mail_cli.select_pager()
+    assert pager == 'fold -s -w 100 | less -R'
+    assert preview == 'fold -s -w 100'
+
+    monkeypatch.setenv('MAIL_PAGER', 'custom-pager')
+    assert mail_cli.select_pager() == ('custom-pager', None)

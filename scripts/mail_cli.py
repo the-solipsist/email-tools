@@ -188,6 +188,24 @@ def format_fzf_lines(items, backend):
     return lines
 
 
+def select_pager():
+    """Pick the best word-wrapping reader/pager for interactive email viewing.
+
+    Order: $MAIL_PAGER > glow (Markdown renderer + pager, word-wrapping +
+    preserved newlines) > fold -s | less -R (word-wrapping) > $PAGER / less -R.
+    Returns (pager_cmd, preview_filter_cmd_or_None).
+    """
+    env_pager = os.environ.get('MAIL_PAGER')
+    if env_pager:
+        return env_pager, None
+    if shutil.which('glow'):
+        return 'glow -p -n -w 100 -', 'glow -n -s auto -w 100 -'
+    base_pager = os.environ.get('PAGER') or 'less -R'
+    if shutil.which('fold'):
+        return f'fold -s -w 100 | {base_pager}', 'fold -s -w 100'
+    return base_pager, None
+
+
 def run_interactive_search(backend, target, rest):
     """Run a search with --json and open results in an interactive fzf picker."""
     if not shutil.which('fzf'):
@@ -215,11 +233,12 @@ def run_interactive_search(backend, target, rest):
     lines = format_fzf_lines(items, backend)
     py = shlex.quote(sys.executable)
     reader = shlex.quote(os.path.join(SCRIPT_DIR, 'read_mail.py'))
-    pager = os.environ.get('PAGER') or 'less'
+    pager, preview_filter = select_pager()
 
     if backend == 'imap':
         read_cmd = f'{py} {reader} {{2}} {{3}} --folder {{4}}'
         thread_cmd = f'{py} {reader} --thread {{2}} {{3}} --folder {{4}}'
+        preview_cmd = f'{read_cmd} | {preview_filter}' if preview_filter else read_cmd
         fzf_cmd = [
             'fzf',
             '--delimiter=\t',
@@ -227,7 +246,7 @@ def run_interactive_search(backend, target, rest):
             '--tabstop=2',
             '--layout=reverse',
             '--header=Enter: read | Alt-Enter: thread | Ctrl-P: preview | Esc: quit',
-            f'--preview={read_cmd}',
+            f'--preview={preview_cmd}',
             '--preview-window=down:60%:wrap:hidden',
             f'--bind=enter:execute({read_cmd} | {pager})',
             f'--bind=alt-enter:execute({thread_cmd} | {pager})',
@@ -235,6 +254,7 @@ def run_interactive_search(backend, target, rest):
         ]
     else:
         read_cmd = f'{py} {reader} {{2}}'
+        preview_cmd = f'{read_cmd} | {preview_filter}' if preview_filter else read_cmd
         fzf_cmd = [
             'fzf',
             '--delimiter=\t',
@@ -242,7 +262,7 @@ def run_interactive_search(backend, target, rest):
             '--tabstop=2',
             '--layout=reverse',
             '--header=Enter: read | Ctrl-P: toggle preview | Esc: quit',
-            f'--preview={read_cmd}',
+            f'--preview={preview_cmd}',
             '--preview-window=down:60%:wrap',
             f'--bind=enter:execute({read_cmd} | {pager})',
             '--bind=ctrl-p:toggle-preview',
