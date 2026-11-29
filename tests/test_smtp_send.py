@@ -140,3 +140,30 @@ def test_merge_reply_all_cc():
         self_from='me@example.org',
     )
     assert out == ['legal@example.com', 'Bob Example <bob@example.com>']
+
+
+def test_parse_address_list_preserves_commas_in_names():
+    got = smtp_send.parse_address_list('"Doe, Jane" <jane@example.com>, Bob Example <bob@example.com>')
+    assert got == ['"Doe, Jane" <jane@example.com>', 'Bob Example <bob@example.com>']
+
+
+def test_resolve_reply_to_self_sent_message():
+    parent = {
+        'from': 'Me Example <me@example.org>',
+        'to': ['Me Example <me@example.org>'],
+        'parent_to': ['Alice Example <alice@example.com>'],
+        'parent_cc': ['Bob Example <bob@example.com>'],
+    }
+    assert smtp_send.resolve_reply_to(parent, self_from='me@example.org') == [
+        'Alice Example <alice@example.com>'
+    ]
+    assert smtp_send.resolve_reply_to(parent, self_from='other@example.org') == [
+        'Me Example <me@example.org>'
+    ]
+
+
+def test_build_message_sets_local_date():
+    msg = smtp_send.build_message({'from': 'me@example.org'}, None,
+                                  ['a@example.com'], [], [], 'S', 'Hi', [], None, None)
+    assert msg['Date'] is not None
+    assert not msg['Date'].endswith('-0000')

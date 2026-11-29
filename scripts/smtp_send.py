@@ -172,6 +172,21 @@ def to_list_helper(val):
     return [x.strip() for x in str(val).split(',') if x.strip()]
 
 
+def parse_address_list(val):
+    """Parse RFC 5322 address list(s), preserving commas inside quoted display names."""
+    if not val:
+        return []
+    raw_items = val if isinstance(val, list) else [val]
+    strings = [str(x) for x in raw_items if x]
+    out = []
+    for name, addr in email.utils.getaddresses(strings):
+        addr = addr.strip()
+        if not addr:
+            continue
+        out.append(email.utils.formataddr((name.strip(), addr)) if name.strip() else addr)
+    return out
+
+
 def markdown_to_html(md):
     # hard_line_breaks: in email, a newline is a line break. Without it,
     # signature blocks ("Warm regards,\nName\nTitle") collapse into one line.
@@ -327,8 +342,8 @@ def parse_parent_email(path, default_account=None):
     reply_to = msg.get('Reply-To', '') or from_
     date = msg.get('Date', '')
 
-    parent_to = to_list_helper(msg.get('To', ''))
-    parent_cc = to_list_helper(msg.get('Cc', ''))
+    parent_to = parse_address_list(msg.get('To', ''))
+    parent_cc = parse_address_list(msg.get('Cc', ''))
 
     # Extract body text for quoting
     body_text = ''
@@ -347,6 +362,8 @@ def parse_parent_email(path, default_account=None):
         'references': new_refs,
         'subject': re_subj,
         'to': [reply_to] if reply_to else [],
+        'parent_to': parent_to,
+        'parent_cc': parent_cc,
         'from': from_,
         'all_recipients': [x for x in parent_to + parent_cc if x],
         'date': date,
@@ -473,6 +490,7 @@ def build_message(account, from_, to_list, cc_list, bcc_list, subject, body, fil
     if bcc_list:
         msg['Bcc'] = ', '.join(bcc_list)
     msg['Subject'] = subject
+    msg['Date'] = email.utils.formatdate(localtime=True)
     sender_addr = email.utils.parseaddr(msg['From'] or '')[1]
     domain = sender_addr.split('@', 1)[1] if '@' in sender_addr else None
     msg['Message-ID'] = email.utils.make_msgid(domain=domain)
@@ -514,7 +532,7 @@ def save_to_sent(account, msg):
         print('warning: no IMAP source; sent copy not saved', file=sys.stderr)
         return
     if 'Date' not in msg:
-        msg['Date'] = email.utils.formatdate()
+        msg['Date'] = email.utils.formatdate(localtime=True)
     try:
         imap = imap_common.connect(account)
     except (SystemExit, OSError, imaplib.IMAP4.error) as e:
@@ -533,17 +551,30 @@ def save_to_sent(account, msg):
     print(f'saved to {sent}')
 
 
+def _email_addr(s):
+    return (email.utils.parseaddr(s)[1] or s).strip().lower()
+
+
+def resolve_reply_to(parent, self_from=''):
+    """Determine default To: list for a reply.
+
+    When replying to your own sent message, inherit the parent's To: rather
+    than addressing the reply to yourself.
+    """
+    if self_from and parent.get('from') and _email_addr(parent['from']) == _email_addr(self_from):
+        if parent.get('parent_to'):
+            return list(parent['parent_to'])
+    return list(parent['to'])
+
+
 def merge_reply_all_cc(to_list, cc_list, parent_recipients, self_from=''):
     """Return cc_list extended with parent_recipients not already in to_list/cc_list or self."""
-    def _addr(s):
-        return (email.utils.parseaddr(s)[1] or s).strip().lower()
-
-    seen = {_addr(x) for x in list(to_list) + list(cc_list) if x}
+    seen = {_email_addr(x) for x in list(to_list) + list(cc_list) if x}
     if self_from:
-        seen.add(_addr(self_from))
+        seen.add(_email_addr(self_from))
     out = list(cc_list)
     for r in parent_recipients:
-        a = _addr(r)
+        a = _email_addr(r)
         if r and a and a not in seen:
             seen.add(a)
             out.append(r)
@@ -663,23 +694,24 @@ def main():
                      'would start a new thread; use --reply ACCOUNT:UID[:FOLDER] (or a parent '
                      '.eml), or --new-thread if intended')
 
+    self_addr = from_ or (accounts[default_reply_acct].get('from', '')
+                          if default_reply_acct and default_reply_acct in accounts else '')
+
     # Resolve recipients
-    to_list = to_list_helper(args.to) or to_list_helper(file_headers.get('to'))
+    to_list = parse_address_list(args.to) or parse_address_list(file_headers.get('to'))
     if not to_list and parent:
-        to_list = list(parent['to'])
+        to_list = resolve_reply_to(parent, self_from=self_addr)
 
     if not to_list:
         sys.exit('error: recipient (--to or "To:" in file) is required')
 
-    cc_list = to_list_helper(args.cc) or to_list_helper(file_headers.get('cc'))
+    cc_list = parse_address_list(args.cc) or parse_address_list(file_headers.get('cc'))
     hdr_reply_all = str(file_headers.get('reply-all', '')).strip().lower()
     reply_all_disabled = args.reply_sender or hdr_reply_all in ('false', 'no', '0')
     if parent and not reply_all_disabled:
-        self_addr = from_ or (accounts[default_reply_acct].get('from', '')
-                              if default_reply_acct and default_reply_acct in accounts else '')
         cc_list = merge_reply_all_cc(to_list, cc_list, parent['all_recipients'], self_from=self_addr)
 
-    bcc_list = to_list_helper(args.bcc) or to_list_helper(file_headers.get('bcc'))
+    bcc_list = parse_address_list(args.bcc) or parse_address_list(file_headers.get('bcc'))
 
     subject = args.subject or file_headers.get('subject') or (parent['subject'] if parent else None)
     if not subject:
