@@ -211,6 +211,22 @@ def looks_like_html(body):
     return bool(re.match(r'\s*<(!doctype\s+html|html)[\s>]', body, re.IGNORECASE))
 
 
+def wrap_html_document(body_html):
+    """Wrap an HTML fragment in a minimal HTML5 email document."""
+    return (
+        '<!DOCTYPE html>\n'
+        '<html lang="en">\n'
+        '<head>\n'
+        '<meta charset="utf-8">\n'
+        '<meta name="viewport" content="width=device-width, initial-scale=1.0">\n'
+        '</head>\n'
+        '<body>\n'
+        f'{body_html.rstrip()}\n'
+        '</body>\n'
+        '</html>\n'
+    )
+
+
 def connect_smtp(host, port, scheme):
     """Open an SMTP connection with verified TLS (implicit TLS or STARTTLS)."""
     ctx = ssl.create_default_context()
@@ -489,11 +505,12 @@ def build_message(account, from_, to_list, cc_list, bcc_list, subject, body, fil
         # trailing backslashes so they don't produce double <br /> tags or
         # appear in the plain-text part.
         clean_body = re.sub(r'\\+\r?\n', '\n', body)
-        html = gmail_quote_style(markdown_to_html(clean_body))
+        html_body = gmail_quote_style(markdown_to_html(clean_body))
         plain_text = clean_body
         if quote_md:
-            html = f'{html.rstrip()}\n{quote_to_html(quote_md)}'
+            html_body = f'{html_body.rstrip()}\n{quote_to_html(quote_md)}'
             plain_text = f'{plain_text.strip()}\n\n{quote_md}'
+        html = wrap_html_document(html_body)
     msg = EmailMessage()
     msg['From'] = from_ or account.get('from')
     msg['To'] = ', '.join(to_list)

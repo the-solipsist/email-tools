@@ -235,6 +235,21 @@ def test_save_to_drafts(monkeypatch):
     assert b'\n' not in appended[0][2].replace(b'\r\n', b'')
 
 
+def test_build_message_markdown_wraps_html5_document():
+    msg = smtp_send.build_message(
+        {'from': 'me@example.org'}, None, ['a@example.com'], [], [],
+        'S', 'Hello **world**', [], None, None,
+        quote_md='On Mon, Alice wrote:\n\n> Hi there',
+    )
+    parts = {p.get_content_type(): p.get_content() for p in msg.iter_parts()}
+    html = parts['text/html']
+    assert html.startswith('<!DOCTYPE html>\n<html lang="en">')
+    assert '<meta charset="utf-8">' in html
+    assert '<meta name="viewport"' in html
+    assert '<body>' in html and '</body>' in html
+    assert html.index('gmail_quote') < html.index('</body>')
+
+
 def test_connect_smtp_uses_verified_ssl_context(monkeypatch):
     import smtplib
     import ssl
