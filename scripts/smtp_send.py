@@ -32,6 +32,7 @@ import email.utils
 import mimetypes
 import os
 import re
+import shutil
 import smtplib
 import ssl
 import subprocess
@@ -205,7 +206,10 @@ def markdown_to_html(md):
 
 
 def markdown_to_plain(md):
-    """Render Markdown as clean plaintext email via pandoc + plain_email.yaml."""
+    """Render Markdown as clean plaintext email (pandoc + plain_email.yaml, fallback to md_plain.py)."""
+    if shutil.which('pandoc') is None:
+        import md_plain
+        return md_plain.markdown_to_plain(md)
     proc = subprocess.run(
         ['pandoc', '-d', PLAIN_EMAIL_DEFAULTS],
         input=md, capture_output=True, text=True,
