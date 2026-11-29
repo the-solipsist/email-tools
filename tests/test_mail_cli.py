@@ -44,10 +44,34 @@ def test_search_backend_prefers_imap_over_same_named_store(monkeypatch):
 
 
 def test_parse_search_args():
-    assert mail_cli.parse_search_args(['-q', 'from:example.com']) == ('all', False, ['-q', 'from:example.com'])
+    assert mail_cli.parse_search_args(['-q', 'from:example.com']) == (
+        'all', False, False, ['-q', 'from:example.com'])
+    assert mail_cli.parse_search_args(['-i', '-q', 'from:example.com']) == (
+        'all', False, True, ['-q', 'from:example.com'])
     assert mail_cli.parse_search_args(['--exclude', 'personal', '-q', 'x']) == (
-        'all', False, ['--exclude', 'personal', '-q', 'x'])
-    assert mail_cli.parse_search_args(['official,work', '-q', 'x']) == (
-        'official,work', False, ['-q', 'x'])
+        'all', False, False, ['--exclude', 'personal', '-q', 'x'])
+    assert mail_cli.parse_search_args(['official,work', '--interactive', '-q', 'x']) == (
+        'official,work', False, True, ['-q', 'x'])
     assert mail_cli.parse_search_args(['--local', 'archive', '--subject', 'hi']) == (
-        'archive', True, ['--subject', 'hi'])
+        'archive', True, False, ['--subject', 'hi'])
+
+
+def test_format_fzf_lines():
+    imap_items = [
+        {'account': 'work', 'uid': '10', 'folder': '[Gmail]/All Mail',
+         'message_id': '<a@x>', 'date': 'Mon, 01 Jan 2026', 'from': 'Alice', 'subject': 'Older\tSubj'},
+        {'account': 'personal', 'uid': '20', 'folder': '[Gmail]/All Mail',
+         'message_id': '<b@x>', 'date': 'Tue, 02 Jan 2026', 'from': 'Bob', 'subject': 'Newer'},
+    ]
+    lines = mail_cli.format_fzf_lines(imap_items, 'imap')
+    assert len(lines) == 2
+    # Newest first, tabs in subject sanitized
+    assert lines[0].startswith('1\tpersonal\t20\t[Gmail]/All Mail\t<b@x>\t')
+    assert '\tOlder Subj' in lines[1]
+
+    md_items = [
+        {'path': '/tmp/a.eml', 'message_id': '<a@x>', 'date': 'Mon, 01 Jan 2026',
+         'from': 'Alice', 'subject': 'Local'},
+    ]
+    md_lines = mail_cli.format_fzf_lines(md_items, 'maildir')
+    assert md_lines == ['1\t/tmp/a.eml\t<a@x>\tMon, 01 Jan 2026\tAlice\tLocal']

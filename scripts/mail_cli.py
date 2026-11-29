@@ -44,7 +44,11 @@ Usage Examples:
     python3 scripts/mail_cli.py filters filters.yaml --out /tmp/filters --print-search
 """
 import argparse
+import json
 import os
+import re
+import shlex
+import shutil
 import subprocess
 import sys
 
@@ -141,21 +145,113 @@ def search_backend(target, local=False):
 
 
 def parse_search_args(argv):
-    """Split `mail search ...` args into (target, local, rest).
+    """Split `mail search ...` args into (target, local, interactive, rest).
 
-    If no positional target is given (first non---local arg starts with '-'),
+    If no positional target is given (first non-flag arg starts with '-'),
     target defaults to 'all'.
     """
     local = False
+    interactive = False
     remaining = []
     for arg in argv:
         if arg == '--local':
             local = True
+        elif arg in ('-i', '--interactive'):
+            interactive = True
         else:
             remaining.append(arg)
     if not remaining or remaining[0].startswith('-'):
-        return 'all', local, remaining
-    return remaining[0], local, remaining[1:]
+        return 'all', local, interactive, remaining
+    return remaining[0], local, interactive, remaining[1:]
+
+
+def _clean_field(val):
+    return re.sub(r'[\t\r\n]+', ' ', str(val or '')).strip()
+
+
+def format_fzf_lines(items, backend):
+    """Format search JSON items (newest first) as tab-delimited rows for fzf."""
+    lines = []
+    for idx, it in enumerate(reversed(items), 1):
+        date = _clean_field(it.get('date', ''))[:25]
+        frm = _clean_field(it.get('from', ''))[:35]
+        subj = _clean_field(it.get('subject', ''))
+        mid = _clean_field(it.get('message_id', ''))
+        if backend == 'imap':
+            acc = _clean_field(it.get('account', ''))
+            uid = _clean_field(it.get('uid', ''))
+            folder = _clean_field(it.get('folder', ''))
+            lines.append('\t'.join([str(idx), acc, uid, folder, mid, date, frm, subj]))
+        else:
+            path = _clean_field(it.get('path', ''))
+            lines.append('\t'.join([str(idx), path, mid, date, frm, subj]))
+    return lines
+
+
+def run_interactive_search(backend, target, rest):
+    """Run a search with --json and open results in an interactive fzf picker."""
+    if not shutil.which('fzf'):
+        sys.exit('error: -i/--interactive requires `fzf` on PATH')
+
+    script = 'maildir_search.py' if backend == 'maildir' else 'imap_search.py'
+    search_args = [a for a in rest if a != '--json'] + ['--json']
+    proc = subprocess.run(
+        [sys.executable, os.path.join(SCRIPT_DIR, script), target] + search_args,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    if proc.returncode != 0:
+        sys.exit(proc.returncode)
+
+    try:
+        items = json.loads(proc.stdout or '[]')
+    except json.JSONDecodeError as e:
+        sys.exit(f'error: failed to parse search results: {e}')
+
+    if not items:
+        print('# 0 match(es)', file=sys.stderr)
+        return
+
+    lines = format_fzf_lines(items, backend)
+    py = shlex.quote(sys.executable)
+    reader = shlex.quote(os.path.join(SCRIPT_DIR, 'read_mail.py'))
+    pager = '${PAGER:-less}'
+
+    if backend == 'imap':
+        read_cmd = f'{py} {reader} {{2}} {{3}} --folder {{4}}'
+        thread_cmd = f'{py} {reader} --thread {{2}} {{3}} --folder {{4}}'
+        fzf_cmd = [
+            'fzf',
+            '--delimiter=\t',
+            '--with-nth=2,6,7,8',
+            '--tabstop=2',
+            '--layout=reverse',
+            '--header=Enter: read | Alt-Enter: thread | Ctrl-P: preview | Esc: quit',
+            f'--preview={read_cmd}',
+            '--preview-window=down:60%:wrap:hidden',
+            f'--bind=enter:execute({read_cmd} | {pager})',
+            f'--bind=alt-enter:execute({thread_cmd} | {pager})',
+            '--bind=ctrl-p:toggle-preview',
+        ]
+    else:
+        read_cmd = f'{py} {reader} {{2}}'
+        fzf_cmd = [
+            'fzf',
+            '--delimiter=\t',
+            '--with-nth=4,5,6',
+            '--tabstop=2',
+            '--layout=reverse',
+            '--header=Enter: read | Ctrl-P: toggle preview | Esc: quit',
+            f'--preview={read_cmd}',
+            '--preview-window=down:60%:wrap',
+            f'--bind=enter:execute({read_cmd} | {pager})',
+            '--bind=ctrl-p:toggle-preview',
+        ]
+
+    res = subprocess.run(fzf_cmd, input='\n'.join(lines) + '\n', text=True)
+    # fzf exits 130 on Esc/Ctrl-C; treat normal user exit cleanly.
+    if res.returncode not in (0, 1, 130):
+        sys.exit(res.returncode)
 
 
 def run_script(name, args):
@@ -172,6 +268,8 @@ def build_parser():
     sp = sub.add_parser('search', help='search live IMAP or offline stores',
                         description='Remaining options go to imap_search.py or maildir_search.py.')
     sp.add_argument('--local', action='store_true', help='force searching the offline local store')
+    sp.add_argument('-i', '--interactive', action='store_true',
+                    help='browse search results interactively with fzf')
     sp.add_argument('target', nargs='?', default='all',
                     help='account alias, comma-separated accounts, "all" (default), local store alias, or directory')
     sp.add_argument('rest', nargs=argparse.REMAINDER)
@@ -197,12 +295,15 @@ def main(argv=None):
     if argv and CANONICAL.get(argv[0], argv[0]) in PASSTHROUGH:
         run_script(PASSTHROUGH[CANONICAL.get(argv[0], argv[0])], argv[1:])
     if argv and argv[0] == 'search' and argv[1:] and argv[1:] not in (['-h'], ['--help']):
-        target, local, rest = parse_search_args(argv[1:])
+        target, local, interactive, rest = parse_search_args(argv[1:])
         if local and target.strip().lower() == 'all':
             sys.exit('error: --local requires a specific local store alias or directory')
         backend = search_backend(target, local)
         print(f'# searching {"offline store" if backend == "maildir" else "live IMAP"}: '
               f'{target}', file=sys.stderr)
+        if interactive:
+            run_interactive_search(backend, target, rest)
+            return
         script = 'maildir_search.py' if backend == 'maildir' else 'imap_search.py'
         run_script(script, [target] + rest)
     ap = build_parser()

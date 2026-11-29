@@ -76,6 +76,7 @@ providing battle-tested tools to prevent ad-hoc, fragile email scripts.
 - **`~/.config/aerc/accounts.conf`** — account endpoints and credential commands are read in [aerc](https://aerc-mail.org/)'s INI format (installing `aerc` itself is optional, though convenient as an interactive companion client).
 - **[`pass`](https://www.passwordstore.org/)** *(recommended)* — or any CLI credential manager invoked via `source-cred-cmd` / `outgoing-cred-cmd` in `accounts.conf`.
 - **[`notmuch`](https://notmuchmail.org/)** *(optional)* — for fast full-text indexing of local Maildir archives.
+- **[`fzf`](https://github.com/junegunn/fzf)** *(optional)* — for interactive search browsing (`mail search -i ...`).
 
 ### 1. Configuration
 
@@ -127,6 +128,9 @@ ln -sf "$PWD/scripts/smtp_send.py" ~/.local/bin/send-mail
 # Search all configured IMAP accounts in parallel (default; All Mail on Gmail)
 ./scripts/mail search -q 'from:example.com OR to:example.com'
 ./scripts/mail search --exclude archive --subject "receipt" --since 2024-01-01 --json
+
+# Interactive fzf picker (Enter: read, Alt-Enter: thread, Ctrl-P: preview)
+./scripts/mail search -i -q 'from:example.com OR to:example.com'
 
 # Search one or more specific accounts (single alias or comma-separated list)
 ./scripts/mail search personal,work -q 'from:(shop.example OR store.example) has:attachment larger:5M' --json
