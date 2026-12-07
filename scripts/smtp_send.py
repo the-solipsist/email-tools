@@ -25,8 +25,13 @@ Usage:
     # Classic syntax (still supported)
     send-mail user@example.com --to recipient@example.com \\
         --subject "Hello" --body-file message.md
+
+    # PGP/MIME encryption (needs the recipients' public keys)
+    send-mail --pgp --pgp-key 0xKEYID draft.md
+    send-mail --pgp draft.md          # one key per To/Cc/Bcc recipient
 """
 import argparse
+import copy
 import email.policy
 import email.utils
 import mimetypes
@@ -37,6 +42,8 @@ import ssl
 import subprocess
 import sys
 import urllib.parse
+from email.mime.base import MIMEBase
+from email.mime.multipart import MIMEMultipart
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import config_loader
@@ -463,6 +470,63 @@ def check_send_safety(to_list, auto_cc_count, body, attach_files, self_from='',
     return issues
 
 
+def pgp_encrypt_message(msg, recipients, keys=None):
+    """Wrap msg in PGP/MIME (RFC 3156), encrypting the inner message.
+
+    Visible headers (From/To/Cc/Subject/Date/Message-ID/In-Reply-To/References)
+    stay in the clear; the original message, including its body and attachments,
+    is encrypted to every key. Bcc is removed from the encrypted inner message
+    and kept only for the SMTP envelope.
+    """
+    inner = copy.deepcopy(msg)
+    if 'Bcc' in inner:
+        del inner['Bcc']
+    if 'Date' not in inner:
+        inner['Date'] = email.utils.formatdate(localtime=True)
+    if 'Message-ID' not in inner:
+        inner['Message-ID'] = email.utils.make_msgid()
+    inner_bytes = inner.as_bytes(policy=email.policy.SMTP)
+
+    rcpts = list(keys or [])
+    if not rcpts:
+        rcpts = [email.utils.parseaddr(r)[1] or r for r in recipients if r]
+        rcpts = [r for r in rcpts if r]
+    if not rcpts:
+        sys.exit('error: --pgp needs at least one recipient or --pgp-key')
+
+    cmd = ['gpg', '--batch', '--yes', '--trust-model', 'always', '--armor',
+           '--encrypt', '--output', '-']
+    for r in rcpts:
+        cmd += ['--recipient', r]
+    try:
+        proc = subprocess.run(cmd, input=inner_bytes, capture_output=True)
+    except FileNotFoundError:
+        sys.exit('error: gpg not found on PATH')
+    if proc.returncode != 0:
+        sys.exit('error: gpg encryption failed: ' +
+                 proc.stderr.decode('utf-8', 'replace').strip())
+
+    outer = MIMEMultipart('encrypted', protocol='application/pgp-encrypted')
+    for h in ('From', 'To', 'Cc', 'Subject', 'Date', 'Message-ID',
+              'In-Reply-To', 'References'):
+        if inner[h]:
+            outer[h] = inner[h]
+
+    version = MIMEBase('application', 'pgp-encrypted')
+    version['Content-Description'] = 'PGP/MIME version identification'
+    version['Content-Transfer-Encoding'] = '7bit'
+    version.set_payload('Version: 1\n')
+    outer.attach(version)
+
+    enc = MIMEBase('application', 'octet-stream', name='encrypted.asc')
+    enc['Content-Description'] = 'OpenPGP encrypted message'
+    enc['Content-Disposition'] = 'inline; filename="encrypted.asc"'
+    enc['Content-Transfer-Encoding'] = '7bit'
+    enc.set_payload(proc.stdout.decode('ascii', 'replace'))
+    outer.attach(enc)
+    return outer
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -499,6 +563,10 @@ def main():
                     help='Write .eml to stdout instead of sending')
     ap.add_argument('--save-draft', '--draft', dest='save_draft', action='store_true',
                     help='Save composed message to the account\'s IMAP Drafts folder instead of sending')
+    ap.add_argument('--pgp', action='store_true',
+                    help='Encrypt with PGP/MIME to the recipients (needs their public keys)')
+    ap.add_argument('--pgp-key', action='append', default=[],
+                    help='Key ID or email to encrypt to (repeatable; implies --pgp)')
     ap.add_argument('--no-save-sent', action='store_true',
                     help='Skip filing a copy in Sent via IMAP')
     ap.add_argument('--allow-self', action='store_true',
@@ -665,6 +733,9 @@ def main():
     msg = build_message(account, from_, to_list, cc_list, bcc_list, subject,
                         md_body, attach_files, in_reply_to, references,
                         is_html=is_html, quote_md=quote_md)
+    use_pgp = bool(args.pgp or args.pgp_key)
+    if use_pgp:
+        msg = pgp_encrypt_message(msg, to_list + cc_list + bcc_list, args.pgp_key)
 
     if args.dry_run:
         sys.stdout.buffer.write(msg.as_bytes())
@@ -680,7 +751,11 @@ def main():
     smtp = connect_smtp(host, port, scheme)
     with smtp:
         smtp.login(user, password)
-        smtp.send_message(msg)
+        if use_pgp:
+            smtp_to = [email.utils.parseaddr(r)[1] or r for r in to_list + cc_list + bcc_list]
+            smtp.send_message(msg, to_addrs=[r for r in smtp_to if r])
+        else:
+            smtp.send_message(msg)
 
     print(f'sent via [{account_name}] to {to_list}' + (f' cc {cc_list}' if cc_list else ''))
     if not args.no_save_sent and 'gmail.com' not in host:

@@ -308,3 +308,48 @@ def test_markdown_to_plain_email_formatting():
     assert '|' not in plain and 'Col A' in plain and 'foo' in plain
     assert '> Quoted text with *emphasis*.' in plain
     assert 'Regards,\nAlice' in plain
+
+
+def test_pgp_encrypt_message_strips_bcc_and_wraps_rfc3156(monkeypatch):
+    import subprocess
+    from email.message import EmailMessage, Message
+
+    msg = EmailMessage()
+    msg['From'] = 'Alice <alice@example.com>'
+    msg['To'] = 'Bob <bob@example.com>'
+    msg['Bcc'] = 'Secret <secret@example.com>'
+    msg['Subject'] = 'Confidential'
+    msg.set_content('Top secret body')
+
+    calls = []
+
+    def fake_run(cmd, input=None, capture_output=False):
+        calls.append((cmd, input))
+        return subprocess.CompletedProcess(
+            cmd, 0, stdout=b'-----BEGIN PGP MESSAGE-----\nFAKE\n-----END PGP MESSAGE-----\n',
+            stderr=b'',
+        )
+
+    monkeypatch.setattr(subprocess, 'run', fake_run)
+    outer = smtp_send.pgp_encrypt_message(
+        msg, ['Bob <bob@example.com>', 'Secret <secret@example.com>'],
+    )
+
+    assert len(calls) == 1
+    cmd, inner_bytes = calls[0]
+    assert '--recipient' in cmd and 'bob@example.com' in cmd and 'secret@example.com' in cmd
+    assert isinstance(inner_bytes, bytes)
+    assert b'Bcc:' not in inner_bytes
+    assert b'Top secret body' in inner_bytes
+
+    assert outer.get_content_type() == 'multipart/encrypted'
+    assert outer.get_param('protocol') == 'application/pgp-encrypted'
+    assert outer['Bcc'] is None
+    assert outer['Subject'] == 'Confidential'
+    parts = outer.get_payload()
+    assert isinstance(parts, list) and len(parts) == 2
+    assert isinstance(parts[0], Message) and isinstance(parts[1], Message)
+    assert parts[0].get_content_type() == 'application/pgp-encrypted'
+    assert parts[1].get_content_type() == 'application/octet-stream'
+    payload1 = parts[1].get_payload()
+    assert isinstance(payload1, str) and 'BEGIN PGP MESSAGE' in payload1
