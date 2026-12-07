@@ -13,10 +13,16 @@ Pass a single account alias/key, a comma-separated list (e.g.
 accounts, --folder defaults to All Mail; on other servers it defaults to INBOX.
 
 Messages are identified by UID (stable across sessions), which read_mail.py
-accepts. On Gmail, plain-word --subject/--from/--body filters run server-side
-via X-GM-RAW (Gmail word matching, any language); regex filters are applied
-client-side, with --body regexes checked against the first 512 KB of each
-candidate message.
+accepts. On Gmail, plain-word --subject/--from/--to/--cc/--body filters run
+server-side via X-GM-RAW (Gmail word matching, any language); regex filters are
+applied client-side, with --body regexes checked against the first 512 KB of
+each candidate message.
+
+--message-id, --in-reply-to and --references match exact Message-IDs (angle
+brackets optional); on Gmail, --in-reply-to and --references are resolved
+through the anchor message's Gmail thread because Gmail does not index
+HEADER References. --thread UID_OR_MESSAGE_ID shows the whole conversation
+chronologically instead of a list of search hits.
 
 --query/-q passes a full Gmail search string to the server verbatim via X-GM-RAW,
 so every operator in Google's "Refine searches in Gmail" works: from:, to:, cc:,
@@ -25,7 +31,8 @@ AROUND, label:, category:, has:attachment|drive|youtube|document, list:, filenam
 in:anywhere|archive|snoozed|trash|spam, is:important|starred|unread|read|muted,
 has:<star-colour>, deliveredto:, size:/larger:/smaller:, +exactword, rfc822msgid:,
 has:userlabels|nouserlabels, header:. It is Gmail-only and excludes
---subject/--from/--body (combine with --since/--until freely).
+--subject/--from/--to/--cc/--body/--message-id/--in-reply-to/--references
+(combine with --since/--until freely).
 
 Usage:
     # Search all configured IMAP accounts (default):
@@ -146,9 +153,17 @@ def _search_one_account(acc_key, account, args, since, until, tz, multi):
 
         folder = args.folder or default_folder(imap)
         uidvalidity = ic.select(imap, folder, readonly=True)
-        results = ic.search(imap, args.subject, args.from_, args.body,
-                            since=since, until=until, tz=tz,
-                            limit=args.limit, query=args.query)
+        results = ic.search(
+            imap, args.subject, args.from_, args.body,
+            message_id=getattr(args, 'message_id', None),
+            since=since, until=until, tz=tz,
+            limit=args.limit, query=args.query,
+            to=getattr(args, 'to', None),
+            cc=getattr(args, 'cc', None),
+            in_reply_to=getattr(args, 'in_reply_to', None),
+            references=getattr(args, 'references', None),
+            folder=folder,
+        )
         items = []
         for uid, msg in results:
             item = {
@@ -178,6 +193,51 @@ def _search_one_account(acc_key, account, args, since, until, tz, multi):
             pass
 
 
+def _thread_one_account(acc_key, account, value, folder_arg, tz, copy_dir, multi):
+    """Fetch a chronological thread from a single account."""
+    imap = ic.connect(account)
+    try:
+        folder = folder_arg or default_folder(imap)
+        ic.select(imap, folder, readonly=True)
+        uid = value if value.isdigit() else None
+        msgid = None if value.isdigit() else value
+        label, folder_used, results = ic.fetch_thread(imap, folder, uid=uid, message_id=msgid)
+        if not results:
+            return None, folder_used, []
+        typ, uv_data = imap.response('UIDVALIDITY')
+        uidvalidity = uv_data[0].decode() if typ == 'UIDVALIDITY' and uv_data and uv_data[0] else None
+        items = []
+        for msg_uid, msg in results:
+            item = {
+                'account': acc_key,
+                'uid': msg_uid,
+                'uidvalidity': uidvalidity,
+                'folder': folder_used,
+                'thread': label,
+                'date': ic.decode(msg['Date']),
+                'from': ic.decode(msg['From']),
+                'to': ic.decode(msg['To']),
+                'cc': ic.decode(msg['Cc']),
+                'subject': ic.decode(msg['Subject']),
+                'message_id': ic.decode(msg['Message-ID']),
+                'in_reply_to': ic.decode(msg['In-Reply-To']),
+                'references': ic.decode(msg['References']),
+                '_dt': ic.message_datetime(msg, tz),
+            }
+            if copy_dir:
+                item['saved_to'] = save_message(
+                    imap, msg_uid, msg, copy_dir,
+                    account_prefix=acc_key if multi else None,
+                )
+            items.append(item)
+        return label, folder_used, items
+    finally:
+        try:
+            imap.logout()
+        except Exception:
+            pass
+
+
 def _list_folders_one(acc_key, account):
     imap = ic.connect(account)
     try:
@@ -199,9 +259,21 @@ def main():
                     help='exclude account(s) from search (alias/key, comma-separated or repeatable)')
     ap.add_argument('--subject', help='regex against Subject')
     ap.add_argument('--from', dest='from_', help='regex against From')
+    ap.add_argument('--to', help='regex against To')
+    ap.add_argument('--cc', help='regex against Cc')
     ap.add_argument('--body', '--text', dest='body', help='regex or text match against message body')
+    ap.add_argument('--message-id', '--msgid', dest='message_id',
+                    help='exact Message-ID to match (angle brackets optional)')
+    ap.add_argument('--in-reply-to', dest='in_reply_to',
+                    help='match messages whose In-Reply-To contains this Message-ID')
+    ap.add_argument('--references',
+                    help='match messages whose References contains this Message-ID '
+                         '(i.e. messages in a thread rooted at it)')
+    ap.add_argument('--thread', metavar='UID_OR_MESSAGE_ID',
+                    help='show the entire conversation containing this UID or Message-ID, '
+                         'oldest first (other search filters are not allowed)')
     ap.add_argument('--query', '-q', '--gmail-query', dest='query',
-                    help='full Gmail search string, e.g. \'from:@amazon.in has:attachment larger:5M\' '
+                    help='full Gmail search string, e.g. \'from:@example.com has:attachment larger:5M\' '
                          '(Gmail only; sent to the server verbatim via X-GM-RAW)')
     ap.add_argument('--since', help='YYYY-MM-DD (inclusive, date in --tz)')
     ap.add_argument('--until', help='YYYY-MM-DD (inclusive, date in --tz)')
@@ -236,11 +308,51 @@ def main():
     since = dt.datetime.strptime(args.since, '%Y-%m-%d').date() if args.since else None
     until = dt.datetime.strptime(args.until, '%Y-%m-%d').date() if args.until else None
 
-    if not (args.subject or args.from_ or args.body or args.query or since or until):
-        sys.exit('error: give at least one of --subject/--from/--body/--query/--since/--until')
-    if args.query and (args.subject or args.from_ or args.body):
+    if args.thread:
+        if any((args.subject, args.from_, args.to, args.cc, args.body, args.query,
+                args.message_id, args.in_reply_to, args.references, since, until)):
+            sys.exit('error: --thread shows one conversation; '
+                     'do not combine it with other search filters')
+        value = args.thread.strip()
+        if not value:
+            sys.exit('error: --thread needs a UID or Message-ID')
+        if multi and value.isdigit():
+            sys.exit('error: --thread with a numeric UID requires a single account')
+        if args.copy:
+            os.makedirs(args.copy, exist_ok=True)
+        found = None
+        for acc_key, account in targets:
+            label, folder_used, items = _thread_one_account(
+                acc_key, account, value, args.folder, tz, args.copy, multi)
+            if items:
+                found = (acc_key, label, folder_used, items)
+                break
+        if not found:
+            sys.exit(f'error: no thread found for {args.thread!r}')
+        acc_key, label, folder_used, items = found
+        for item in items:
+            item.pop('_dt', None)
+        if args.json:
+            print(json.dumps(items, indent=2, ensure_ascii=False))
+            return
+        print(f'# thread {label} in {acc_key} [{folder_used}]: '
+              f'{len(items)} message(s), oldest first (UID\tdate\tfrom\tsubject)')
+        for item in items:
+            line = f'{item["uid"]}\t{item["date"]}\t{item["from"]}\t{item["subject"]}'
+            if 'saved_to' in item:
+                line += f'\t{item["saved_to"]}'
+            print(line)
+        return
+
+    if not (args.subject or args.from_ or args.to or args.cc or args.body or args.query
+            or args.message_id or args.in_reply_to or args.references or since or until):
+        sys.exit('error: give at least one of --subject/--from/--to/--cc/--body/'
+                 '--message-id/--in-reply-to/--references/--query/--since/--until')
+    if args.query and (args.subject or args.from_ or args.to or args.cc or args.body
+                       or args.message_id or args.in_reply_to or args.references):
         sys.exit('error: --query takes the whole Gmail search string; '
-                 'do not combine it with --subject/--from/--body')
+                 'do not combine it with --subject/--from/--to/--cc/--body/'
+                 '--message-id/--in-reply-to/--references')
     if args.copy:
         os.makedirs(args.copy, exist_ok=True)
 

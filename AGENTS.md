@@ -74,9 +74,10 @@ EOF
 # 2. Preview rendered email (optional dry-run):
 send-mail --dry-run /tmp/email.md
 
-# 3. Send (or save to IMAP Drafts for human review):
+# 3. Send (or save to IMAP Drafts for human review; add --pgp to PGP/MIME encrypt):
 send-mail /tmp/email.md
 send-mail --save-draft /tmp/email.md
+send-mail --pgp /tmp/email.md
 
 # 4. Reply to a thread (auto-threads In-Reply-To, References, reply-all by default, and Gmail quotes):
 #    Prefer live IMAP by Message-ID (folder-independent, portable across clients):
@@ -153,14 +154,19 @@ python3 scripts/imap_search.py [-q 'from:example.com OR to:example.com'] [--excl
 
 # Search specific account(s) (single alias/key, comma-separated list, or "all"):
 python3 scripts/imap_search.py [account_or_list_or_all] --since 2020-01-01 \
-  --subject "pattern" [--from pattern] [--body "pattern"] [--folder INBOX] [--json] [--copy /tmp/hits]
+  --subject "pattern" [--from pattern] [--to pattern] [--cc pattern] [--body "pattern"] \
+  [--message-id "<id@example.com>"] [--in-reply-to "<id@example.com>"] \
+  [--references "<id@example.com>"] [--folder INBOX] [--json] [--copy /tmp/hits]
 ```
 
 Account names can be exact, aliases from `config.yaml` (e.g. `personal`, `official`, `work`),
 a comma-separated list (`official,work`), or `all` (the default when
 omitted). Use `--exclude`/`-x` (repeatable or comma-separated) to skip specific accounts.
 On Gmail accounts, `--folder` defaults to All Mail (`[Gmail]/All Mail`), and plain-word
-`--subject`/`--from`/`--body` filters (or `-q` Gmail queries) run server-side via `X-GM-RAW`.
+`--subject`/`--from`/`--to`/`--cc`/`--body` filters (or `-q` Gmail queries) run server-side via
+`X-GM-RAW`. `--message-id`, `--in-reply-to`, and `--references` take exact Message-IDs (angle
+brackets optional); on Gmail, `--in-reply-to` and `--references` are resolved through the
+message's Gmail thread because Gmail does not index `HEADER References`.
 Results are identified by **UID** (and `"account"` when searching multiple accounts), which
 stays valid across sessions; pass it to `read_mail.py`. Regex filters (e.g. `NU\d+`) are
 applied client-side, so pair a regex `--body` with `--since`/`--from` to keep it fast.
@@ -175,6 +181,8 @@ if a local store has the same alias; use
 ```bash
 # Offline .eml / Maildir archive (no creds):
 python3 scripts/maildir_search.py archive --subject "pattern" [--body "pattern"] \
+  [--to pattern] [--cc pattern] [--message-id "<id@example.com>"] \
+  [--in-reply-to "<id@example.com>"] [--references "<id@example.com>"] \
   [--since 2010] [--dedupe] [--json] [--copy /tmp/hits]
 
 # Specific Maildir store via notmuch:
@@ -206,8 +214,10 @@ python3 scripts/read_mail.py /path/to/email.eml --json
 python3 scripts/read_mail.py personal 12345
 python3 scripts/read_mail.py work "<abc@mail.gmail.com>"
 
-# 3b. Read an entire Gmail thread chronologically in one step:
+# 3b. Read an entire thread chronologically (Gmail, standard IMAP, or --local store):
 ./scripts/mail thread work "<abc@mail.gmail.com>"
+./scripts/mail thread --local archive "<abc@example.com>"
+python3 scripts/maildir_search.py archive --thread "<abc@example.com>"
 
 # 4. Extract all attachments into a directory:
 python3 scripts/read_mail.py /path/to/email.eml --extract-attach /tmp/attachments/

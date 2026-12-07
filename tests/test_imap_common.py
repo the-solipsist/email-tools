@@ -117,3 +117,117 @@ def test_search_query_ignored_for_non_gmail_account():
     assert [uid for uid, _ in ic.search(fake, query='is:unread')] == ['9']
     _args, literal = fake.searches[0]
     assert literal is None
+
+
+def test_build_search_header_filters_non_gmail():
+    criteria, literal, body_on_server = ic.build_search(
+        False, to='me@example.com', cc='you@example.com',
+        message_id='<a@x>', in_reply_to='b@x', references='<c@x>')
+    assert criteria == [
+        'TO', '"me@example.com"', 'CC', '"you@example.com"',
+        'HEADER', 'Message-ID', '"<a@x>"',
+        'HEADER', 'In-Reply-To', '"<b@x>"',
+        'HEADER', 'References', '"<c@x>"',
+    ]
+    assert literal is None and body_on_server is False
+
+
+def test_build_search_header_filters_gmail():
+    criteria, literal, _ = ic.build_search(
+        True, to='me@example.com', cc='you@example.com', message_id='<a@x>',
+        in_reply_to='<b@x>', references='<c@x>')
+    assert literal == b'to:"me@example.com" cc:"you@example.com" rfc822msgid:a@x'
+    # Gmail resolves In-Reply-To/References through X-GM-THRID in search().
+    assert criteria == ['X-GM-RAW']
+
+
+def test_message_id_helpers():
+    assert ic.bare_message_id(' <a@x> ') == 'a@x'
+    assert ic.message_ids_in('<a@x> <b@y>') == ['a@x', 'b@y']
+    assert ic.message_ids_in('a@x b@y') == ['a@x', 'b@y']
+    assert ic.message_id_in('<a@x> <b@y>', 'b@y')
+    assert not ic.message_id_in('<ab@x>', 'b@x')
+
+
+def test_header_matches_recipient_and_threading_headers():
+    msg = _msg('Re: Hello', 'A <a@x>', 'body')
+    msg['To'] = 'Me <me@x>'
+    msg['Cc'] = 'You <you@x>'
+    msg['In-Reply-To'] = '<root@x>'
+    msg['References'] = '<root@x> <mid@x>'
+    assert ic.header_matches(msg, to='me@x')
+    assert ic.header_matches(msg, cc='you@x')
+    assert ic.header_matches(msg, in_reply_to='<root@x>')
+    assert ic.header_matches(msg, references='mid@x')
+    assert ic.header_matches(msg, references='root@x')
+    assert not ic.header_matches(msg, references='absent@x')
+    assert not ic.header_matches(msg, to='other@x')
+
+
+def test_search_with_header_filters_non_gmail():
+    fake = FakeIMAP({
+        '1': _msg('one', 'a@x', 'b'),
+        '2': _msg('two', 'a@x', 'b'),
+    }, caps={'IMAP4REV1'})
+    fake.messages['1']['To'] = 'Me <me@x>'
+    fake.messages['2']['To'] = 'Other <other@x>'
+    hits = ic.search(fake, to='me@x')
+    assert [uid for uid, _ in hits] == ['1']
+
+
+def test_search_references_on_gmail_uses_thread():
+    root = _msg('root', 'a@x', 'b', date='Mon, 05 Oct 2026 09:00:00 +0000')
+    reply = _msg('reply', 'b@x', 'b', date='Mon, 05 Oct 2026 10:00:00 +0000')
+    other = _msg('other', 'c@x', 'b', date='Mon, 05 Oct 2026 11:00:00 +0000')
+    reply['References'] = root['Message-ID']
+    reply['In-Reply-To'] = root['Message-ID']
+    fake = FakeIMAP({'20': root, '21': reply, '22': other},
+                    thread_ids={'20': '900', '21': '900', '22': '901'})
+
+    hits = ic.search(fake, references='<root@x>', folder='INBOX')
+    assert [uid for uid, _ in hits] == ['21']
+
+    hits = ic.search(fake, in_reply_to='<root@x>', folder='INBOX')
+    assert [uid for uid, _ in hits] == ['21']
+
+
+def test_fetch_thread_gmail_uses_x_gm_thrid():
+    fake = FakeIMAP({
+        '5': _msg('root', 'a@x', 'b', date='Mon, 05 Oct 2026 09:00:00 +0000'),
+        '6': _msg('reply', 'b@x', 'b', date='Mon, 05 Oct 2026 11:00:00 +0000'),
+        '7': _msg('other', 'c@x', 'b', date='Mon, 05 Oct 2026 10:00:00 +0000'),
+    }, thread_ids={'5': '900', '6': '900', '7': '901'})
+    label, folder, pairs = ic.fetch_thread(fake, 'INBOX', uid='5')
+    assert label == 'X-GM-THRID 900'
+    assert folder == '[Gmail]/All Mail'
+    assert [uid for uid, _ in pairs] == ['5', '6']
+
+
+def test_fetch_thread_standard_server_walks_references():
+    root = _msg('root', 'a@x', 'b', date='Mon, 05 Oct 2026 09:00:00 +0000')
+    reply1 = _msg('reply1', 'b@x', 'b', date='Mon, 05 Oct 2026 10:00:00 +0000')
+    reply2 = _msg('reply2', 'c@x', 'b', date='Mon, 05 Oct 2026 11:00:00 +0000')
+    other = _msg('other', 'd@x', 'b', date='Mon, 05 Oct 2026 12:00:00 +0000')
+    reply1['In-Reply-To'] = root['Message-ID']
+    reply1['References'] = root['Message-ID']
+    reply2['References'] = f"{root['Message-ID']} {reply1['Message-ID']}"
+    fake = FakeIMAP({'10': root, '11': reply1, '12': reply2, '13': other},
+                    caps={'IMAP4REV1'})
+    label, folder, pairs = ic.fetch_thread(fake, 'INBOX', uid='12')
+    assert label == 'Message-ID/References'
+    assert folder == 'INBOX'
+    assert [uid for uid, _ in pairs] == ['10', '11', '12']
+
+
+def test_parse_thread_response():
+    assert ic.parse_thread_response('(2)(3 6 (4 23)(44 7 96))') == [
+        [2], [3, 6, [4, 23], [44, 7, 96]]]
+
+
+def test_server_thread_uids_uses_uid_thread():
+    fake = FakeIMAP({'10': _msg('a', 'a@x', 'b'), '11': _msg('b', 'a@x', 'b'),
+                     '12': _msg('c', 'a@x', 'b')},
+                    caps={'IMAP4REV1', 'THREAD=REFERENCES'},
+                    thread_response='(10)(11 12)(13)')
+    assert ic._server_thread_uids(fake, '11') == ['11', '12']
+    assert ic._server_thread_uids(fake, '99') is None

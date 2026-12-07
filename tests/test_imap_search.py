@@ -93,3 +93,37 @@ def test_search_account_includes_to_and_cc(monkeypatch):
     assert len(items) == 1
     assert items[0]['to'] == 'Bob <bob@anekaanta.in>'
     assert items[0]['cc'] == 'Carol <carol@anekaanta.org>'
+
+
+def test_thread_one_account(monkeypatch):
+    import email
+
+    import imap_common as ic
+
+    m1 = email.message_from_bytes(
+        b'From: Alice <alice@example.com>\r\n'
+        b'To: Bob <bob@example.com>\r\n'
+        b'Subject: Topic\r\n'
+        b'Date: Mon, 05 Oct 2026 09:00:00 +0000\r\n'
+        b'Message-ID: <root@example.com>\r\n\r\n'
+    )
+    m2 = email.message_from_bytes(
+        b'From: Bob <bob@example.com>\r\n'
+        b'To: Alice <alice@example.com>\r\n'
+        b'Subject: Re: Topic\r\n'
+        b'Date: Mon, 05 Oct 2026 10:00:00 +0000\r\n'
+        b'Message-ID: <reply@example.com>\r\n'
+        b'In-Reply-To: <root@example.com>\r\n'
+        b'References: <root@example.com>\r\n\r\n'
+    )
+    fake = FakeIMAP({'10': m1, '11': m2}, caps={'IMAP4REV1'})
+    monkeypatch.setattr(ic, 'connect', lambda account: fake)
+
+    label, folder_used, items = imap_search._thread_one_account(
+        'work', {'source': 'imaps://w@imap.example.com'}, '<reply@example.com>',
+        None, None, None, False,
+    )
+    assert label == 'Message-ID/References'
+    assert folder_used == 'INBOX'
+    assert [it['uid'] for it in items] == ['10', '11']
+    assert items[1]['in_reply_to'] == '<root@example.com>'

@@ -16,9 +16,9 @@ providing battle-tested tools to prevent ad-hoc, fragile email scripts.
    - `mail accounts` — inspect configured accounts and local stores (passwords redacted).
    - `mail search` — search live IMAP accounts or offline local stores.
    - `mail read` — inspect `.eml` files or live IMAP messages (by UID or Message-ID) as clean text, HTML, or JSON.
-   - `mail thread` — read an entire Gmail thread chronologically in one command.
+   - `mail thread` — read an entire email thread chronologically (live IMAP via Gmail `X-GM-THRID`, RFC 5256 `THREAD=REFERENCES`, or `Message-ID`/`References` walk; `--local` / offline stores via `maildir_search.py --thread`).
    - `mail latest` — read the text of the last N messages in one step (newest first).
-   - `mail send` — draft in Markdown or raw HTML; sends HTML + plain text with threading (or `--save-draft` to IMAP Drafts).
+   - `mail send` — draft in Markdown or raw HTML; sends HTML + plain text with threading (plus optional `--pgp` PGP/MIME encryption or `--save-draft` to IMAP Drafts).
    - `mail delete` — preview deletions with `--dry-run`; mutating deletion requires human PIN.
 
 2. **Search Strategy (IMAP First)**:
@@ -55,11 +55,11 @@ providing battle-tested tools to prevent ad-hoc, fragile email scripts.
 
 | Feature / Tool | Generic IMAP | Gmail / Workspace (`X-GM-EXT-1`) | Offline Maildir / `.eml` |
 |---|---|---|---|
-| **Search (`mail search`)** | `--subject`, `--from`, `--body`, `--since`, `--until`, `--folder` (defaults to `INBOX`), multi-account `all` & `--exclude` | Same, plus **`-q` / `--query` (`X-GM-RAW` full Gmail syntax)**, server-side UTF-8 word search, and **`[Gmail]/All Mail` default folder** | `maildir_search.py` (`--subject`, `--from`, `--body`, `--since`, `--until`, `--dedupe`, `--copy`); no credentials or network needed |
+| **Search (`mail search`)** | `--subject`, `--from`, `--to`, `--cc`, `--body`, `--message-id`, `--in-reply-to`, `--references`, `--since`, `--until`, `--folder` (`INBOX` default), multi-account `all` & `--exclude` | Same, plus **`-q` / `--query` (`X-GM-RAW` full Gmail syntax)**, server-side UTF-8 word search, `X-GM-THRID` resolution for `--in-reply-to`/`--references`, and **`[Gmail]/All Mail` default folder** | `maildir_search.py` (`--subject`, `--from`, `--to`, `--cc`, `--body`, `--message-id`, `--in-reply-to`, `--references`, `--since`, `--until`, `--dedupe`, `--copy`); no credentials or network needed |
 | **Read (`mail read`)** | Read by UID or `<Message-ID>` (`INBOX` default), `--json`, `--html`, `--raw`, `--extract-attach` | Same, with **`[Gmail]/All Mail` default folder** | Read any local `.eml` file (`mail read /path/to/msg.eml`) |
-| **Full thread (`mail thread` / `read_mail.py --thread`)** | Falls back to single message with a warning | **Gmail-specific** (`X-GM-THRID` fetches entire conversation chronologically) | Not supported |
+| **Full thread (`mail thread` / `--thread`)** | RFC 5256 `THREAD=REFERENCES` when advertised, or `Message-ID`/`References` header walk fallback (`read_mail.py --thread` / `imap_search.py --thread`) | **Gmail-specific `X-GM-THRID`** over `[Gmail]/All Mail` (fetches entire conversation chronologically) | `mail thread [--local] <store> <Message-ID\|.eml>` / `maildir_search.py --thread` (header-link graph across the store) |
 | **Latest N (`mail latest`)** | Fetches newest N messages by UID (`INBOX` default) | Same | Not supported |
-| **Send & reply (`send-mail` / `mail send`)** | Any SMTP server; `--reply` by `ACCOUNT:UID` or `<Message-ID>` uses parent's `References`; `--save-draft` appends to `\Drafts`; auto-saves sent copy to `\Sent` for non-Gmail relays | Same, plus **Gmail-specific `X-GM-THRID` union** to reconstruct full `References` chains even when mailers drop them; `[Gmail]/All Mail` default for `--reply` | `--reply /path/to/parent.eml` works offline using the `.eml`'s own `References` |
+| **Send & reply (`send-mail` / `mail send`)** | Any SMTP server; `--reply` by `ACCOUNT:UID` or `<Message-ID>` uses parent's `References`; optional `--pgp`/`--pgp-key` RFC 3156 encryption; `--save-draft` appends to `\Drafts`; auto-saves sent copy to `\Sent` for non-Gmail relays | Same, plus **Gmail-specific `X-GM-THRID` union** to reconstruct full `References` chains even when mailers drop them; `[Gmail]/All Mail` default for `--reply` | `--reply /path/to/parent.eml` works offline using the `.eml`'s own `References` |
 | **Safe delete (`imap_delete.py`)** | UID-verified `UID EXPUNGE` (requires `UIDPLUS`, RFC 4315); `--dry-run`, `--setup-secret`, `--verify-secret` | Same (note: deleting from `INBOX` or a label only removes that label; deleting from Trash/Spam is permanent) | Not supported (read-only) |
 | **Filter XML (`gmail_filters.py`)** | Not supported | **Gmail-specific** (generates `mailFilters.<account>.xml` for manual import) | Not applicable |
 

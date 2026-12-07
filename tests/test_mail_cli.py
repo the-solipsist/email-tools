@@ -133,3 +133,19 @@ def test_folders_and_labels_dispatch(monkeypatch):
         ('imap_search.py', ['--list-folders', 'anekaanta']),
         ('imap_search.py', ['--list-folders', 'anekaanta']),
     ]
+
+
+def test_thread_dispatch_imap_and_local(monkeypatch):
+    calls = []
+    monkeypatch.setattr(mail_cli, 'run_script', lambda script, argv: calls.append((script, argv)))
+    monkeypatch.setattr(mail_cli, 'search_backend',
+                        lambda target, local=False: 'maildir' if (local or target == 'archive') else 'imap')
+
+    mail_cli.main(['thread', 'work', '<root@example.com>'])
+    mail_cli.main(['thread', 'archive', '<root@example.com>', '--json'])
+    mail_cli.main(['thread', '--local', 'work', '<root@example.com>'])
+    assert calls == [
+        ('read_mail.py', ['--thread', 'work', '<root@example.com>']),
+        ('maildir_search.py', ['archive', '--thread', '<root@example.com>', '--json']),
+        ('maildir_search.py', ['work', '--thread', '<root@example.com>']),
+    ]

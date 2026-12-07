@@ -6,6 +6,7 @@ AI agents: Use this unified tool instead of writing custom Python scripts!
 Subcommands:
     search      Search live IMAP accounts or offline mail stores
     read        Inspect email headers, plain text, HTML, and attachments
+    thread      Read an entire email thread chronologically (live IMAP or --local store)
     latest      Show the text of the last N messages in one step
     send        Send Markdown or HTML emails (multipart HTML + plain text) with threading
     delete      Safely delete emails (agents: --dry-run only; human confirms with PIN)
@@ -321,8 +322,8 @@ def build_parser():
     sp.add_argument('target', nargs='?', default='all',
                     help='account alias, comma-separated accounts, "all" (default), local store alias, or directory')
     sp.add_argument('rest', nargs=argparse.REMAINDER)
-    sub.add_parser('thread', add_help=False,
-                   help='read an entire Gmail thread chronologically (read_mail.py --thread)')
+    sub.add_parser('thread', aliases=['conversation'], add_help=False,
+                   help='read an entire email thread chronologically (live IMAP or --local store)')
     sub.add_parser('folders', aliases=['labels'], add_help=False,
                    help='list IMAP folders/labels (imap_search.py --list-folders)')
     for name, aliases in (('read', ['view']), ('latest', ['last', 'tail']),
@@ -335,14 +336,33 @@ def build_parser():
 
 CANONICAL = {'topics': 'routing', 'list': 'accounts', 'view': 'read',
              'last': 'latest', 'tail': 'latest', 'compose': 'send',
-             'labels': 'folders'}
+             'labels': 'folders', 'conversation': 'thread'}
 
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     # Passthrough commands skip our parser so their own --help etc. reach the script.
-    if argv and argv[0] == 'thread':
-        run_script('read_mail.py', ['--thread'] + argv[1:])
+    if argv and CANONICAL.get(argv[0], argv[0]) == 'thread':
+        rest_argv = argv[1:]
+        local = '--local' in rest_argv
+        clean_args = [a for a in rest_argv if a != '--local']
+        pos = [a for a in clean_args if not a.startswith('-')]
+        if pos and search_backend(pos[0], local=local) == 'maildir':
+            if len(pos) < 2:
+                sys.exit('error: mail thread <store> <Message-ID or .eml path>')
+            target, ident = pos[0], pos[1]
+            extra = []
+            skipped = 0
+            for a in clean_args:
+                if not a.startswith('-') and skipped < 2:
+                    skipped += 1
+                    continue
+                extra.append(a)
+            run_script('maildir_search.py', [target, '--thread', ident] + extra)
+            return
+        if local:
+            sys.exit('error: --local requires a local store alias or directory')
+        run_script('read_mail.py', ['--thread'] + clean_args)
         return
     if argv and CANONICAL.get(argv[0], argv[0]) == 'folders':
         run_script('imap_search.py', ['--list-folders'] + argv[1:])

@@ -6,6 +6,10 @@ folder's UIDVALIDITY is unchanged), never by sequence number.
 On Gmail (X-GM-EXT-1) plain-word filters are pushed to the server as a single
 X-GM-RAW query sent as a UTF-8 literal, so non-ASCII terms work too; regex
 filters are still applied client-side to the headers we fetch.
+
+Threads are resolved by Gmail's X-GM-THRID, RFC 5256 UID THREAD=REFERENCES when
+the server advertises it, or a Message-ID/References walk as a fallback; see
+fetch_thread() and search().
 """
 import datetime as dt
 import email
@@ -20,6 +24,7 @@ import urllib.request
 from collections.abc import Iterator
 from email import policy
 from email.utils import parsedate_to_datetime
+from typing import Any
 
 import config_loader
 
@@ -27,9 +32,15 @@ imaplib._MAXLINE = 40_000_000  # type: ignore
 
 DATE_FMT = '%d-%b-%Y'
 HEADER_FIELDS = 'SUBJECT FROM TO CC DATE MESSAGE-ID'
+# Threading headers are fetched only when a search filter or thread walk needs them.
+THREAD_HEADER_FIELDS = HEADER_FIELDS + ' IN-REPLY-TO REFERENCES'
 # Bytes of each message fetched for client-side --body regex matching; text
 # parts come first in practically all mail, attachments after.
 BODY_PEEK_BYTES = 512 * 1024
+# Safety valves for client-side thread reconstruction on servers without
+# X-GM-THRID or the RFC 5256 THREAD extension.
+MAX_THREAD_SEARCHES = 500
+MAX_THREAD_MESSAGES = 2000
 _UID_RE = re.compile(rb'UID (\d+)')
 # A filter is "plain" (safe to send to the server as words) if it has no regex
 # syntax; '.' is allowed since it is almost always a literal dot (domains).
@@ -241,8 +252,25 @@ def is_plain(pattern, ascii_only=False):
     return not (_REGEX_CHARS & set(pattern))
 
 
+def bare_message_id(value):
+    """'<abc@x>' -> 'abc@x' (accepts already-bare values too)."""
+    return str(value).strip().strip('<>').strip()
+
+
+def _quoted(value):
+    """Quote a header-search value for an IMAP SEARCH criterion."""
+    return '"' + str(value).replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
+def _header_criteria(header, value):
+    if not value:
+        return []
+    return ['HEADER', header, _quoted(f'<{bare_message_id(value)}>')]
+
+
 def build_search(gmail, subject=None, from_=None, body=None, message_id=None,
-                 since=None, until=None, query=None):
+                 since=None, until=None, query=None, to=None, cc=None,
+                 in_reply_to=None, references=None):
     """Return (criteria, literal, body_on_server) for a UID SEARCH.
 
     `literal` (bytes or None) is an X-GM-RAW query to send as a UTF-8 literal.
@@ -252,6 +280,11 @@ def build_search(gmail, subject=None, from_=None, body=None, message_id=None,
     `query` is a full Gmail search string (from:, has:attachment, larger:10M,
     label:, list:, OR, after:, ...) passed to the server verbatim via X-GM-RAW;
     it is Gmail-only and is ignored for other servers.
+
+    Message-ID filters are exact: Message-ID uses rfc822msgid: on Gmail and
+    HEADER elsewhere. In-Reply-To/References use HEADER on standard servers;
+    search() resolves them through Gmail's X-GM-THRID because Gmail does not
+    index HEADER References.
     """
     criteria = []
     buf = dt.timedelta(days=2)  # Date header vs. INTERNALDATE / timezone slack
@@ -259,6 +292,9 @@ def build_search(gmail, subject=None, from_=None, body=None, message_id=None,
         criteria += ['SINCE', (since - buf).strftime(DATE_FMT)]
     if until:
         criteria += ['BEFORE', (until + dt.timedelta(days=1) + buf).strftime(DATE_FMT)]
+
+    thread_criteria = (_header_criteria('In-Reply-To', in_reply_to)
+                       + _header_criteria('References', references))
 
     if gmail:
         raw = []
@@ -268,11 +304,15 @@ def build_search(gmail, subject=None, from_=None, body=None, message_id=None,
             raw.append(f'subject:"{subject}"')
         if is_plain(from_):
             raw.append(f'from:"{from_}"')
+        if is_plain(to):
+            raw.append(f'to:"{to}"')
+        if is_plain(cc):
+            raw.append(f'cc:"{cc}"')
         body_on_server = is_plain(body)
         if body_on_server:
             raw.append(f'"{body}"')
         if message_id:
-            raw.append(f'rfc822msgid:{message_id.strip().strip("<>")}')
+            raw.append(f'rfc822msgid:{bare_message_id(message_id)}')
         if raw:
             return criteria + ['X-GM-RAW'], ' '.join(raw).encode('utf-8'), body_on_server
         return criteria, None, False
@@ -281,10 +321,15 @@ def build_search(gmail, subject=None, from_=None, body=None, message_id=None,
         criteria += ['SUBJECT', f'"{subject}"']
     if is_plain(from_, ascii_only=True):
         criteria += ['FROM', f'"{from_}"']
+    if is_plain(to, ascii_only=True):
+        criteria += ['TO', f'"{to}"']
+    if is_plain(cc, ascii_only=True):
+        criteria += ['CC', f'"{cc}"']
     if is_plain(body, ascii_only=True):
         criteria += ['TEXT', f'"{body}"']
-    if message_id and is_plain(message_id.strip('<>'), ascii_only=True):
-        criteria += ['HEADER', 'Message-ID', f'"{message_id.strip("<>")}"']
+    if message_id:
+        criteria += _header_criteria('Message-ID', message_id)
+    criteria += thread_criteria
     return criteria, None, False
 
 
@@ -321,12 +366,12 @@ def chunks(seq, n):
         yield seq[i:i + n]
 
 
-def fetch_headers(imap, uids):
-    """Return [(uid, EmailMessage)] with Subject/From/Date/Message-ID, in UID order."""
+def fetch_headers(imap, uids, fields=HEADER_FIELDS):
+    """Return [(uid, EmailMessage)] with the requested headers, in UID order."""
     out = []
     for chunk in chunks(uids, 200):
         typ, data = imap.uid('FETCH', ','.join(chunk),
-                             f'(UID BODY.PEEK[HEADER.FIELDS ({HEADER_FIELDS})])')
+                             f'(UID BODY.PEEK[HEADER.FIELDS ({fields})])')
         if typ != 'OK':
             continue
         out.extend((uid, parse(raw)) for uid, raw in iter_fetch(data))
@@ -378,13 +423,47 @@ def message_datetime(msg, tz):
     return parsed.astimezone(tz)
 
 
+def message_timestamp(msg):
+    """Unix timestamp from the Date header (0.0 when unparsable), for ordering."""
+    parsed = message_datetime(msg, dt.timezone.utc)
+    return parsed.timestamp() if parsed is not None else 0.0
+
+
+def message_ids_in(value):
+    """Message-IDs contained in a Message-ID/References/In-Reply-To value.
+
+    Angle brackets are optional in the wild, so a bare whitespace-separated
+    header is accepted too. Returned bare (no <>) and in header order.
+    """
+    text = decode(value)
+    ids = re.findall(r'<[^<>]+>', text)
+    if ids:
+        return [i[1:-1].strip() for i in ids]
+    return [t for t in text.split() if t]
+
+
+def message_id_in(value, wanted):
+    """True when `wanted` is one of the Message-IDs in a header value."""
+    wanted = bare_message_id(wanted).lower()
+    return any(bare_message_id(i).lower() == wanted for i in message_ids_in(value))
+
+
 def header_matches(msg, subject=None, from_=None, message_id=None,
-                   since=None, until=None, tz=dt.timezone.utc):
+                   since=None, until=None, tz=dt.timezone.utc,
+                   to=None, cc=None, in_reply_to=None, references=None):
     if subject and not re.search(subject, decode(msg['Subject']), re.I):
         return False
     if from_ and not re.search(from_, decode(msg['From']), re.I):
         return False
-    if message_id and message_id.strip().strip('<>') not in decode(msg['Message-ID']):
+    if to and not re.search(to, decode(msg['To']), re.I):
+        return False
+    if cc and not re.search(cc, decode(msg['Cc']), re.I):
+        return False
+    if message_id and not message_id_in(msg['Message-ID'], message_id):
+        return False
+    if in_reply_to and not message_id_in(msg['In-Reply-To'], in_reply_to):
+        return False
+    if references and not message_id_in(msg['References'], references):
         return False
     if since or until:
         parsed = message_datetime(msg, tz)
@@ -416,20 +495,60 @@ def body_matches(msg, pattern):
     return False
 
 
+def gmail_thread_uids_for_message_id(imap, message_id, folder=None):
+    """UIDs in `folder` whose Gmail thread contains the given Message-ID.
+
+    The anchor is resolved in [Gmail]/All Mail (so an archived thread root
+    still works), then the thread is fetched back in `folder` (the currently
+    selected folder when None).
+    """
+    criteria, literal, _ = build_search(True, message_id=message_id)
+    all_folder = find_special_folder(imap, '\\All', '[Gmail]/All Mail')
+    if folder is not None:
+        select(imap, all_folder, readonly=True)
+    anchors = uid_search(imap, criteria, literal)
+    thrids = []
+    for uid in anchors:
+        thrid = gmail_thread_id(imap, uid)
+        if thrid and thrid not in thrids:
+            thrids.append(thrid)
+    if folder is not None:
+        select(imap, folder, readonly=True)
+    uids = []
+    for thrid in thrids:
+        uids.extend(uid_search(imap, ['X-GM-THRID', thrid]))
+    return list(dict.fromkeys(uids))
+
+
 def search(imap, subject=None, from_=None, body=None, message_id=None,
-           since=None, until=None, tz=dt.timezone.utc, limit=None, query=None):
+           since=None, until=None, tz=dt.timezone.utc, limit=None, query=None,
+           to=None, cc=None, in_reply_to=None, references=None, folder=None):
     """Search the selected folder; return [(uid, header EmailMessage)]."""
+    gmail = is_gmail(imap)
     criteria, literal, body_on_server = build_search(
-        is_gmail(imap), subject, from_, body, message_id, since, until, query)
-    uids = uid_search(imap, criteria, literal)
+        gmail, subject, from_, body, message_id, since, until, query,
+        to=to, cc=cc, in_reply_to=in_reply_to, references=references)
+    anchor = references or in_reply_to
+    if gmail and anchor:
+        # Gmail cannot search References via IMAP HEADER; resolve the anchor's
+        # Gmail thread and intersect it with any server-side filters.
+        uids = gmail_thread_uids_for_message_id(imap, anchor, folder)
+        if criteria or literal is not None:
+            server_uids = set(uid_search(imap, criteria, literal))
+            uids = [u for u in uids if u in server_uids]
+    else:
+        uids = uid_search(imap, criteria, literal)
     if body and not body_on_server and len(uids) > SLOW_SCAN_WARN:
         print(f'note: --body regex is checked client-side over up to {len(uids)} messages; '
               'narrow with --since/--from/--subject or use plain words for a server-side search',
               file=sys.stderr)
+    fields = THREAD_HEADER_FIELDS if (in_reply_to or references) else HEADER_FIELDS
     results = []
     for chunk in chunks(uids, 200):
-        hits = [(uid, msg) for uid, msg in fetch_headers(imap, chunk)
-                if header_matches(msg, subject, from_, message_id, since, until, tz)]
+        hits = [(uid, msg) for uid, msg in fetch_headers(imap, chunk, fields)
+                if header_matches(msg, subject, from_, message_id, since, until, tz,
+                                  to=to, cc=cc, in_reply_to=in_reply_to,
+                                  references=references)]
         if body and not body_on_server and hits:
             bodies = fetch_partial(imap, [uid for uid, _ in hits])
             hits = [(uid, msg) for uid, msg in hits
@@ -438,3 +557,210 @@ def search(imap, subject=None, from_=None, body=None, message_id=None,
         if limit and len(results) >= limit:
             return results[:limit]
     return results
+
+
+# --- threads -----------------------------------------------------------------
+
+def gmail_thread_id(imap, uid):
+    """X-GM-THRID of a message in the currently selected folder, or None."""
+    try:
+        typ, data = imap.uid('FETCH', str(uid), '(X-GM-THRID)')
+    except Exception:
+        return None
+    if typ != 'OK':
+        return None
+    parts = []
+    for item in data or []:
+        if isinstance(item, bytes):
+            parts.append(item)
+        elif isinstance(item, tuple) and item:
+            parts.append(item[0])
+    m = re.search(rb'X-GM-THRID\s+(\d+)', b' '.join(parts))
+    return m.group(1).decode() if m else None
+
+
+def parse_thread_response(text):
+    """Parse an RFC 5256 THREAD response into nested lists of UIDs.
+
+    e.g. '(2)(3 6 (4 23)(44 7 96))' -> [[2], [3, 6, [4, 23], [44, 7, 96]]]
+    """
+    tokens = re.findall(r'\(|\)|\d+', text)
+    pos = 0
+
+    def parse_list() -> list[Any]:
+        nonlocal pos
+        if pos >= len(tokens) or tokens[pos] != '(':
+            raise ValueError('malformed THREAD response')
+        pos += 1
+        out: list[Any] = []
+        while pos < len(tokens) and tokens[pos] != ')':
+            if tokens[pos] == '(':
+                out.append(parse_list())
+            else:
+                out.append(int(tokens[pos]))
+                pos += 1
+        if pos >= len(tokens):
+            raise ValueError('unbalanced THREAD response')
+        pos += 1
+        return out
+
+    threads: list[Any] = []
+    while pos < len(tokens):
+        if tokens[pos] == '(':
+            threads.append(parse_list())
+        else:
+            pos += 1
+    return threads
+
+
+def _flatten_thread(thread):
+    out = []
+    for item in thread:
+        if isinstance(item, list):
+            out.extend(_flatten_thread(item))
+        else:
+            out.append(str(item))
+    return out
+
+
+def _server_thread_uids(imap, uid):
+    """UIDs of the RFC 5256 THREAD=REFERENCES thread containing `uid`, or None."""
+    caps = capabilities(imap)
+    if 'THREAD=REFERENCES' not in caps and 'THREAD=REFS' not in caps:
+        return None
+    try:
+        # UID THREAD so the response contains UIDs, not sequence numbers.
+        typ, data = imap.uid('THREAD', 'REFERENCES', 'US-ASCII', 'ALL')
+        if typ != 'OK' or not data or not data[0]:
+            return None
+        raw = data[0]
+        if isinstance(raw, tuple):
+            raw = raw[0]
+        text = raw.decode('ascii', errors='replace') if isinstance(raw, bytes) else str(raw)
+        for thread in parse_thread_response(text):
+            uids = _flatten_thread(thread)
+            if str(uid) in uids:
+                return uids
+    except Exception:
+        return None
+    return None
+
+
+def _find_uids_by_message_id(imap, message_id):
+    return uid_search(imap, _header_criteria('Message-ID', message_id))
+
+
+def _thread_closure(imap, seeds):
+    """Expand seed messages to a full thread by walking Message-ID links.
+
+    Used on standard IMAP servers without THREAD=REFERENCES. Each known
+    Message-ID is looked up once (as the message itself, as a References entry,
+    and as an In-Reply-To entry), so ancestors and descendants are found in
+    both directions. Scope is the currently selected folder.
+    """
+    by_uid = {uid: msg for uid, msg in seeds}
+    seen_ids: set[str] = set()
+    pending: list[str] = []
+
+    def enqueue(msg):
+        ids = (message_ids_in(msg['Message-ID'])
+               + message_ids_in(msg['References'])
+               + message_ids_in(msg['In-Reply-To']))
+        for mid in ids:
+            key = bare_message_id(mid).lower()
+            if key and key not in seen_ids:
+                seen_ids.add(key)
+                pending.append(mid)
+
+    for _uid, msg in seeds:
+        enqueue(msg)
+
+    searches = 0
+    while pending:
+        mid = pending.pop(0)
+        searches += 1
+        if searches > MAX_THREAD_SEARCHES or len(by_uid) > MAX_THREAD_MESSAGES:
+            print(f'warning: thread expansion stopped after {searches} searches '
+                  f'and {len(by_uid)} messages; narrow with --folder', file=sys.stderr)
+            break
+        q = _quoted(f'<{bare_message_id(mid)}>')
+        criteria = ('OR', 'HEADER', 'Message-ID', q,
+                    'OR', 'HEADER', 'References', q,
+                    'HEADER', 'In-Reply-To', q)
+        new_uids = [u for u in uid_search(imap, criteria) if u not in by_uid]
+        if not new_uids:
+            continue
+        for uid, msg in fetch_headers(imap, new_uids, THREAD_HEADER_FIELDS):
+            by_uid[uid] = msg
+            enqueue(msg)
+    return list(by_uid.items())
+
+
+def fetch_thread(imap, folder, uid=None, message_id=None):
+    """Return (label, folder_used, [(uid, header EmailMessage)]) oldest first.
+
+    On Gmail the whole conversation is fetched from [Gmail]/All Mail in one
+    round-trip via X-GM-THRID. On standard IMAP, the RFC 5256 THREAD extension
+    is used when advertised, with a Message-ID/References walk as fallback.
+    `folder` is the folder the caller already selected; Gmail ignores it.
+    """
+    if is_gmail(imap):
+        all_folder = find_special_folder(imap, '\\All', '[Gmail]/All Mail')
+        # The caller's UID is folder-relative, so read the thread id before
+        # switching to All Mail (where UIDs differ).
+        thrid = gmail_thread_id(imap, uid) if uid is not None else None
+        select(imap, all_folder, readonly=True)
+        if thrid:
+            uids = uid_search(imap, ['X-GM-THRID', thrid])
+            pairs = fetch_headers(imap, uids, THREAD_HEADER_FIELDS)
+            return f'X-GM-THRID {thrid}', all_folder, _sort_thread(pairs)
+
+        # Starting from a Message-ID: resolve it in All Mail, then use its
+        # thread id as above. The caller's folder-relative UID (if any) is
+        # meaningless after the switch.
+        uid = None
+        if message_id:
+            criteria, literal, _ = build_search(True, message_id=message_id)
+            found = uid_search(imap, criteria, literal)
+            uid = found[0] if found else None
+            if uid:
+                thrid = gmail_thread_id(imap, uid)
+                if thrid:
+                    uids = uid_search(imap, ['X-GM-THRID', thrid])
+                    pairs = fetch_headers(imap, uids, THREAD_HEADER_FIELDS)
+                    return f'X-GM-THRID {thrid}', all_folder, _sort_thread(pairs)
+        # X-GM-THRID unavailable (unusual): fall back to walking links.
+        if uid is None:
+            return None, all_folder, []
+        seeds = fetch_headers(imap, [str(uid)], THREAD_HEADER_FIELDS)
+        if not seeds:
+            return None, all_folder, []
+        return ('Message-ID/References', all_folder,
+                _sort_thread(_thread_closure(imap, seeds)))
+
+    usefolder = folder
+    if uid is None and message_id:
+        found = _find_uids_by_message_id(imap, message_id)
+        if not found:
+            return None, usefolder, []
+        uid = found[0]
+    if uid is None:
+        return None, usefolder, []
+
+    seeds = fetch_headers(imap, [str(uid)], THREAD_HEADER_FIELDS)
+    if not seeds:
+        return None, usefolder, []
+
+    server_uids = _server_thread_uids(imap, uid)
+    if server_uids:
+        pairs = fetch_headers(imap, server_uids, THREAD_HEADER_FIELDS)
+        return 'THREAD=REFERENCES', usefolder, _sort_thread(pairs)
+    return ('Message-ID/References', usefolder,
+            _sort_thread(_thread_closure(imap, seeds)))
+
+
+def _sort_thread(pairs):
+    def key(pair):
+        uid, msg = pair
+        return (message_timestamp(msg), int(uid) if str(uid).isdigit() else 0)
+    return sorted(pairs, key=key)

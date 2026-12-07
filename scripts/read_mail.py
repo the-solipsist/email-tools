@@ -16,7 +16,7 @@ Usage:
     python3 scripts/read_mail.py work "<abc@mail.gmail.com>"
     python3 scripts/read_mail.py work 42 --folder INBOX
 
-    # Read an entire Gmail thread chronologically:
+    # Read an entire thread chronologically:
     python3 scripts/read_mail.py work "<abc@mail.gmail.com>" --thread
 
     # Extract attachments:
@@ -123,13 +123,10 @@ def resolve_uid(imap, ident, folder):
     return hits[0][0]
 
 
-def fetch_thread_uids(imap, uid):
-    """Return all UIDs in the same Gmail thread as `uid` (falls back to [uid])."""
-    if not imap_common.is_gmail(imap):
-        print('warning: --thread requires Gmail (X-GM-THRID); showing single message',
-              file=sys.stderr)
-        return [uid]
-    return imap_common.gmail_thread_uids(imap, uid) or [uid]
+def fetch_thread_uids(imap, uid, folder=None):
+    """Return all UIDs in the same thread as `uid` (falls back to [uid])."""
+    _label, _folder_used, pairs = imap_common.fetch_thread(imap, folder, uid=uid)
+    return [u for u, _msg in pairs] or [uid]
 
 
 def fetch_from_imap(account_name, ident, folder=None, thread=False):
@@ -144,7 +141,7 @@ def fetch_from_imap(account_name, ident, folder=None, thread=False):
             if raw is None:
                 sys.exit(f'error: no message with UID {uid} in {folder}')
             return [(uid, raw)]
-        uids = fetch_thread_uids(imap, uid)
+        uids = fetch_thread_uids(imap, uid, folder=folder)
         out = []
         for u in uids:
             raw = imap_common.fetch_raw(imap, u)
@@ -219,7 +216,7 @@ def main():
     ap.add_argument('--folder', default=None,
                     help='IMAP folder to fetch from (default: All Mail on Gmail, INBOX otherwise)')
     ap.add_argument('--thread', action='store_true',
-                    help='fetch and display the entire Gmail thread chronologically')
+                    help='fetch and display the entire thread chronologically')
     ap.add_argument('--json', action='store_true', help='output structured JSON')
     ap.add_argument('--html', action='store_true', help='print raw HTML body instead of rendered text')
     ap.add_argument('--raw', action='store_true', help='print raw RFC 822 message bytes')

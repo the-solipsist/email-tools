@@ -74,3 +74,27 @@ def test_resolve_uid_numeric_and_msgid():
     imap = FakeIMAP({'42': msg})
     assert read_mail.resolve_uid(imap, '42', '[Gmail]/All Mail') == '42'
     assert read_mail.resolve_uid(imap, '<abc@example.com>', '[Gmail]/All Mail') == '42'
+
+
+def test_fetch_thread_uids_works_on_non_gmail():
+    sys.path.insert(0, os.path.dirname(__file__))
+    from fake_imap import FakeIMAP
+
+    root = EmailMessage()
+    root['Subject'] = 'Topic'
+    root['From'] = 'alice@example.com'
+    root['Date'] = 'Mon, 01 Jan 2026 10:00:00 +0000'
+    root['Message-ID'] = '<root@example.com>'
+    root.set_content('Root')
+
+    reply = EmailMessage()
+    reply['Subject'] = 'Re: Topic'
+    reply['From'] = 'bob@example.com'
+    reply['Date'] = 'Mon, 01 Jan 2026 11:00:00 +0000'
+    reply['Message-ID'] = '<reply@example.com>'
+    reply['In-Reply-To'] = '<root@example.com>'
+    reply['References'] = '<root@example.com>'
+    reply.set_content('Reply')
+
+    imap = FakeIMAP({'10': root, '11': reply}, caps={'IMAP4REV1'})
+    assert read_mail.fetch_thread_uids(imap, '11', folder='INBOX') == ['10', '11']
