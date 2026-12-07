@@ -1,7 +1,7 @@
 -- Pandoc Lua filter to format Markdown as clean plaintext email:
 --   - *bold*, _italic_, `code`
 --   - Setext headings (=== for H1, --- for H2+)
---   - Numbered reference links [1] collected at the bottom; <url> and <email> kept
+--   - Numbered reference links [1] collected at the bottom (above any --  signature); <url> and <email> kept
 --   - Blockquotes prefixed with > / >>
 --   - Tables and lists rendered cleanly by pandoc's plain writer (unwrapped)
 
@@ -95,6 +95,25 @@ local inline_and_block = {
   end,
 }
 
+local function is_sig_start(block)
+  if block.t ~= 'Para' or #block.content == 0 then
+    return false
+  end
+  local first = block.content[1]
+  if first.t ~= 'Str' then
+    return false
+  end
+  if not (first.text == '--' or first.text == '–'
+          or first.text:match('^EMAILSIGSEPTOKENX*$')) then
+    return false
+  end
+  if #block.content == 1 then
+    return true
+  end
+  local second = block.content[2]
+  return second.t == 'LineBreak' or second.t == 'SoftBreak'
+end
+
 local append_refs = {
   Pandoc = function(doc)
     if #refs == 0 then
@@ -107,7 +126,19 @@ local append_refs = {
       end
       inlines:insert(pandoc.Str('[' .. i .. ']: ' .. url))
     end
-    doc.blocks:insert(pandoc.Para(inlines))
+    local ref_para = pandoc.Para(inlines)
+    local sig_idx = nil
+    for i = #doc.blocks, 1, -1 do
+      if is_sig_start(doc.blocks[i]) then
+        sig_idx = i
+        break
+      end
+    end
+    if sig_idx then
+      doc.blocks:insert(sig_idx, ref_para)
+    else
+      doc.blocks:insert(ref_para)
+    end
     return doc
   end,
 }

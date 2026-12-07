@@ -51,3 +51,9 @@ def test_smtp_send_falls_back_to_md_plain_without_pandoc(monkeypatch):
     assert '*world*' in plain
     assert 'site [1]' in plain
     assert '[1]: https://example.org' in plain
+
+
+def test_md_plain_places_ref_links_above_signature():
+    md = 'See [site](https://example.org).\n\nRegards,\n\n-- \nAlice\n'
+    plain = md_plain.markdown_to_plain(md)
+    assert plain.index('[1]: https://example.org') < plain.index('-- \nAlice')

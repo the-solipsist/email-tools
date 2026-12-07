@@ -253,11 +253,24 @@ def markdown_to_plain(md: str) -> str:
     clean = re.sub(r'\\+\r?\n', '\n', md).replace('\r\n', '\n')
     refs = _RefCollector()
     lines = _render_lines(clean.split('\n'), refs)
-    text = '\n'.join(lines).rstrip('\n')
+    while lines and not lines[-1]:
+        lines.pop()
     if refs.refs:
-        ref_block = '\n'.join(f'[{i}]: {url}' for i, url in enumerate(refs.refs, 1))
-        text = f'{text}\n\n{ref_block}'
-    return text + '\n'
+        ref_lines = [f'[{i}]: {url}' for i, url in enumerate(refs.refs, 1)]
+        sig_idx = None
+        for idx in range(len(lines) - 1, -1, -1):
+            if re.match(r'^(?:--|EMAILSIGSEPTOKENX*) ?$', lines[idx]):
+                sig_idx = idx
+                break
+        if sig_idx is not None:
+            before = lines[:sig_idx]
+            while before and not before[-1]:
+                before.pop()
+            after = lines[sig_idx:]
+            lines = before + ([''] if before else []) + ref_lines + [''] + after
+        else:
+            lines = lines + ['', *ref_lines]
+    return '\n'.join(lines) + '\n'
 
 
 def main() -> None:

@@ -116,7 +116,8 @@ Start a trailing signature block in Markdown with the standard RFC 3676 delimite
 (two hyphens and a trailing space):
 
 - **Plain text:** `-- ` is preserved verbatim with its trailing space (instead of being
-  stripped or converted to an en-dash by Pandoc).
+  stripped or converted to an en-dash by Pandoc), and numbered `[1]: ...` reference
+  links are placed **above** `-- ` so they remain part of the body rather than the signature.
 - **HTML:** the trailing `-- ` block (above any reply quote) is wrapped in a multi-client
   `<div dir="ltr" class="gmail_signature moz-signature protonmail_signature_block" data-smartmail="gmail_signature">`
   so Gmail, Thunderbird, and ProtonMail recognize it as a signature without forcing `<pre>`
