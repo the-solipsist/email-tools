@@ -70,12 +70,17 @@ def parse_md_message(content):
     return headers, body.strip()
 
 
+_SIG_SEP_RE = re.compile(r'(?m)^\\?-- $')
+
+
 def markdown_to_html(md):
     """Compile Markdown to an HTML5 fragment via pandoc (single newlines become <br />)."""
     # hard_line_breaks: in email, a newline is a line break. Without it,
     # signature blocks ("Warm regards,\nName\nTitle") collapse into one line.
+    # Escape RFC 3676 "-- " signature delimiters so smart typography keeps "--".
+    md_html = re.sub(r'(?m)^-- $', r'\\-- ', md)
     proc = subprocess.run(['pandoc', '-f', 'markdown+hard_line_breaks', '-t', 'html5'],
-                          input=md, capture_output=True, text=True)
+                          input=md_html, capture_output=True, text=True)
     if proc.returncode != 0:
         sys.exit(f'error: pandoc conversion failed: {proc.stderr.strip()}')
     return proc.stdout
@@ -83,16 +88,31 @@ def markdown_to_html(md):
 
 def markdown_to_plain(md):
     """Render Markdown as formatted plaintext email (pandoc + plain_email.yaml, fallback md_plain.py)."""
+    # Preserve RFC 3676 "-- " signature delimiters (pandoc strips trailing spaces
+    # and converts unescaped "--" to an en-dash).
+    marker = None
+    md_in = md
+    if _SIG_SEP_RE.search(md):
+        marker = 'EMAILSIGSEPTOKEN'
+        while marker in md:
+            marker += 'X'
+        md_in = _SIG_SEP_RE.sub(marker, md)
+
     if shutil.which('pandoc') is None:
         import md_plain
-        return md_plain.markdown_to_plain(md)
-    proc = subprocess.run(
-        ['pandoc', '-d', PLAIN_EMAIL_DEFAULTS],
-        input=md, capture_output=True, text=True,
-    )
-    if proc.returncode != 0:
-        sys.exit(f'error: pandoc conversion failed: {proc.stderr.strip()}')
-    return proc.stdout
+        out = md_plain.markdown_to_plain(md_in)
+    else:
+        proc = subprocess.run(
+            ['pandoc', '-d', PLAIN_EMAIL_DEFAULTS],
+            input=md_in, capture_output=True, text=True,
+        )
+        if proc.returncode != 0:
+            sys.exit(f'error: pandoc conversion failed: {proc.stderr.strip()}')
+        out = proc.stdout
+
+    if marker is not None:
+        out = out.replace(marker, '-- ')
+    return out
 
 
 def html_to_plain(html):

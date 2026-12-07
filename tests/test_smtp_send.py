@@ -353,3 +353,11 @@ def test_pgp_encrypt_message_strips_bcc_and_wraps_rfc3156(monkeypatch):
     assert parts[1].get_content_type() == 'application/octet-stream'
     payload1 = parts[1].get_payload()
     assert isinstance(payload1, str) and 'BEGIN PGP MESSAGE' in payload1
+
+
+def test_signature_separator_preserved_in_plain_and_html():
+    md = 'Regards,\n\n-- \nAlice\n'
+    plain = smtp_send.markdown_to_plain(md)
+    html = smtp_send.markdown_to_html(md)
+    assert '\n-- \nAlice\n' in plain
+    assert '<p>--<br />\nAlice</p>' in html
