@@ -59,7 +59,10 @@ markdown_to_html = mail_format.markdown_to_html
 markdown_to_plain = mail_format.markdown_to_plain
 parse_md_message = mail_format.parse_md_message
 quote_to_html = mail_format.quote_to_html
+strip_html_signatures = mail_format.strip_html_signatures
+strip_text_signature = mail_format.strip_text_signature
 wrap_html_document = mail_format.wrap_html_document
+wrap_html_signature = mail_format.wrap_html_signature
 
 ACCOUNTS_CONF = config_loader.get_accounts_conf_path()
 resolve_account_key = config_loader.resolve_account_key
@@ -286,17 +289,19 @@ def parse_parent_email(path, default_account=None):
     parent_to = parse_address_list(msg.get('To', ''))
     parent_cc = parse_address_list(msg.get('Cc', ''))
 
-    # Extract body text for quoting
+    # Extract body text for quoting (strip parent signature blocks)
     body_text = ''
     part = msg.get_body(preferencelist=('plain', 'html'))
     if part:
         content = part.get_content()
         if part.get_content_type() == 'text/html':
+            cleaned_html = strip_html_signatures(content)
             proc = subprocess.run(['pandoc', '-f', 'html', '-t', 'markdown'],
-                                  input=content, capture_output=True, text=True)
-            body_text = proc.stdout if proc.returncode == 0 else content
+                                  input=cleaned_html, capture_output=True, text=True)
+            body_text = proc.stdout if proc.returncode == 0 else cleaned_html
         else:
             body_text = content
+        body_text = strip_text_signature(body_text)
 
     return {
         'message_id': msg_id,
@@ -331,7 +336,7 @@ def build_message(account, from_, to_list, cc_list, bcc_list, subject, body, fil
         # trailing backslashes so they don't produce double <br /> tags or
         # appear in the plain-text part.
         clean_body = re.sub(r'\\+\r?\n', '\n', body)
-        html_body = gmail_quote_style(markdown_to_html(clean_body))
+        html_body = wrap_html_signature(gmail_quote_style(markdown_to_html(clean_body)))
         plain_text = markdown_to_plain(clean_body)
         if quote_md:
             html_body = f'{html_body.rstrip()}\n{quote_to_html(quote_md)}'

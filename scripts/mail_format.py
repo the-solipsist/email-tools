@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+from html.parser import HTMLParser
 
 try:
     import yaml
@@ -151,6 +152,157 @@ def insert_html_quote(html, quote_html):
     if m:
         return html[:m.start()] + quote_html + '\n' + html[m.start():]
     return f'{html}\n{quote_html}'
+
+
+_SIG_DIV_OPEN = (
+    '<div dir="ltr" class="gmail_signature moz-signature '
+    'protonmail_signature_block" data-smartmail="gmail_signature">'
+)
+_SIG_P_RE = re.compile(r'<p>\s*--\s*(?:<br\b[^>]*>|</p>)', re.IGNORECASE)
+_SIG_HTML_CLASSES = {'gmail_signature', 'moz-signature', 'protonmail_signature_block'}
+_VOID_HTML_TAGS = {
+    'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
+    'link', 'meta', 'param', 'source', 'track', 'wbr',
+}
+
+
+def wrap_html_signature(html):
+    """Wrap a trailing top-level '-- ' signature block in multi-client signature markup."""
+    q_match = re.search(r'<div\b[^>]*\bclass=["\'][^"\']*\bgmail_quote\b', html, re.IGNORECASE)
+    head = html[:q_match.start()] if q_match else html
+    tail = html[q_match.start():] if q_match else ''
+
+    if any(cls in head for cls in _SIG_HTML_CLASSES):
+        return html
+
+    matches = list(_SIG_P_RE.finditer(head))
+    for m in reversed(matches):
+        before = head[:m.start()]
+        opens = len(re.findall(r'<blockquote\b', before, re.IGNORECASE))
+        closes = len(re.findall(r'</blockquote>', before, re.IGNORECASE))
+        if opens > closes:
+            continue
+        sig_block = head[m.start():].rstrip()
+        prefix = head[:m.start()].rstrip()
+        wrapped = f'{_SIG_DIV_OPEN}\n{sig_block}\n</div>\n'
+        combined = f'{prefix}\n{wrapped}' if prefix else wrapped
+        return combined + tail
+    return html
+
+
+class _SignatureStripper(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=False)
+        self.out: list[str] = []
+        self.skip_stack: list[str] = []
+
+    def _is_sig_tag(self, attrs):
+        for k, v in attrs:
+            if not v:
+                continue
+            kl = k.lower()
+            if kl == 'class' and (_SIG_HTML_CLASSES & set(v.split())):
+                return True
+            if kl == 'id' and v.strip() == '_rc_sig':
+                return True
+            if kl == 'data-smartmail' and v.strip() == 'gmail_signature':
+                return True
+        return False
+
+    def handle_starttag(self, tag, attrs):
+        tl = tag.lower()
+        if self.skip_stack:
+            if tl not in _VOID_HTML_TAGS:
+                self.skip_stack.append(tl)
+            return
+        if self._is_sig_tag(attrs):
+            if tl not in _VOID_HTML_TAGS:
+                self.skip_stack.append(tl)
+            return
+        self.out.append(self.get_starttag_text() or f'<{tag}>')
+
+    def handle_startendtag(self, tag, attrs):
+        if not self.skip_stack and not self._is_sig_tag(attrs):
+            self.out.append(self.get_starttag_text() or f'<{tag} />')
+
+    def handle_endtag(self, tag):
+        tl = tag.lower()
+        if self.skip_stack:
+            if tl in self.skip_stack:
+                while self.skip_stack:
+                    top = self.skip_stack.pop()
+                    if top == tl:
+                        break
+            return
+        self.out.append(f'</{tag}>')
+
+    def handle_data(self, data):
+        if not self.skip_stack:
+            self.out.append(data)
+
+    def handle_entityref(self, name):
+        if not self.skip_stack:
+            self.out.append(f'&{name};')
+
+    def handle_charref(self, name):
+        if not self.skip_stack:
+            self.out.append(f'&#{name};')
+
+    def handle_comment(self, data):
+        if not self.skip_stack:
+            self.out.append(f'<!--{data}-->')
+
+
+def strip_html_signatures(html):
+    """Remove HTML signature containers (Gmail, Thunderbird, Proton, Roundcube)."""
+    parser = _SignatureStripper()
+    parser.feed(html)
+    parser.close()
+    return ''.join(parser.out)
+
+
+_QUOTE_ATTR_RE = re.compile(
+    r'^(?:On\s+.+wrote:\s*|<[^<>\s]+@[^<>\s]+>\s*(?:\[[^\]]+\])?:\s*|From:\s+.+)$',
+    re.IGNORECASE,
+)
+
+
+def _quote_starts_at(lines, idx):
+    line = lines[idx].rstrip('\r')
+    if line.lstrip().startswith('>'):
+        return True
+    if _QUOTE_ATTR_RE.match(line.strip()):
+        for j in (idx + 1, idx + 2):
+            if j < len(lines):
+                nxt = lines[j].rstrip('\r').strip()
+                if not nxt:
+                    continue
+                return nxt.startswith('>')
+    return False
+
+
+def strip_text_signature(text):
+    """Strip an unquoted RFC 3676 '-- ' signature block from plaintext/Markdown.
+
+    If a quoted reply block follows the signature (top-posted messages), keep the
+    quoted history and strip only the signature block.
+    """
+    lines = text.splitlines()
+    out: list[str] = []
+    skipping = False
+    for i, raw in enumerate(lines):
+        line = raw.rstrip('\r')
+        if not skipping:
+            if line == '-- ':
+                skipping = True
+                continue
+            out.append(line)
+        elif _quote_starts_at(lines, i):
+            skipping = False
+            if out and out[-1].strip():
+                out.append('')
+            out.append(line)
+    return '\n'.join(out).rstrip()
 
 
 def format_reply_quote_header(from_str, date_str):

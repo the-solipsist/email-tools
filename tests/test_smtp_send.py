@@ -361,3 +361,60 @@ def test_signature_separator_preserved_in_plain_and_html():
     html = smtp_send.markdown_to_html(md)
     assert '\n-- \nAlice\n' in plain
     assert '<p>--<br />\nAlice</p>' in html
+
+
+def test_build_message_wraps_html_signature_multi_client():
+    md = 'Hello!\n\n> Quoted -- \n> Still quoted\n\nRegards,\n\n-- \nAlice\nExample Org'
+    msg = smtp_send.build_message(
+        {'from': 'alice@example.com'}, None, ['bob@example.com'], [], [],
+        'Hi', md, [], None, None,
+    )
+    parts = {p.get_content_type(): p.get_content() for p in msg.iter_parts()}
+    html = parts['text/html']
+    plain = parts['text/plain']
+    assert 'class="gmail_signature moz-signature protonmail_signature_block"' in html
+    assert 'data-smartmail="gmail_signature"' in html
+    assert html.count('gmail_signature') == 2  # class token + data-smartmail value
+    assert '\n-- \nAlice\nExample Org' in plain
+
+
+def test_parse_parent_email_strips_plaintext_and_html_signatures():
+    # 1. Plaintext parent with RFC 3676 signature above a quoted reply
+    with tempfile.NamedTemporaryFile('w', suffix='.eml', delete=False) as f:
+        f.write('From: alice@example.com\n')
+        f.write('To: bob@example.com\n')
+        f.write('Subject: Topic\n')
+        f.write('Message-ID: <p1@example.com>\n')
+        f.write('Date: Wed, 18 Sep 2026 12:00:00 +0530\n\n')
+        f.write('Main reply text.\n\n-- \nAlice Smith\nExample Org\n\n'
+                '<bob@example.com> [2026-09-18 11:00 +0530]:\n\n> Earlier line\n')
+        plain_path = f.name
+
+    # 2. HTML-only parent with Gmail + Thunderbird signature containers
+    with tempfile.NamedTemporaryFile('w', suffix='.eml', delete=False) as f:
+        f.write('From: alice@example.com\n')
+        f.write('To: bob@example.com\n')
+        f.write('Subject: Topic HTML\n')
+        f.write('Message-ID: <p2@example.com>\n')
+        f.write('Date: Wed, 18 Sep 2026 12:00:00 +0530\n')
+        f.write('Content-Type: text/html; charset="utf-8"\n\n')
+        f.write('<html><body><p>HTML body line.</p>'
+                '<div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature">'
+                '<div><p>--</p><p>Alice Sig</p></div></div>'
+                '<pre class="moz-signature">-- \nTB Sig</pre>'
+                '</body></html>\n')
+        html_path = f.name
+
+    try:
+        meta1 = smtp_send.parse_parent_email(plain_path)
+        assert 'Main reply text.' in meta1['body']
+        assert 'Alice Smith' not in meta1['body']
+        assert '> Earlier line' in meta1['body']
+
+        meta2 = smtp_send.parse_parent_email(html_path)
+        assert 'HTML body line.' in meta2['body']
+        assert 'Alice Sig' not in meta2['body']
+        assert 'TB Sig' not in meta2['body']
+    finally:
+        os.unlink(plain_path)
+        os.unlink(html_path)
