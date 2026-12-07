@@ -102,11 +102,25 @@ send-mail --to recipient@example.com --subject "Clarification" \
 cat email.md | send-mail
 ```
 
-Body is **Markdown**, converted with `pandoc -f markdown -t html5`, so
+Body is **Markdown**, converted to HTML5 with
+`pandoc -f markdown+hard_line_breaks -t html5` (and to clean plaintext via
+`scripts/plain_email.yaml`, falling back to `scripts/md_plain.py`), so
 every message is `multipart/alternative` (clean plain text + HTML) inside
 `multipart/mixed` when attachments exist — byte-for-byte the same shape
 Gmail itself produces. Bold (`**…**`), numbered lists, and `[text](url)`
-links render as such in the HTML part.
+links render as links in HTML and numbered `[1]` endnotes in plain text.
+
+### Signatures
+
+Start a trailing signature block in Markdown with the standard RFC 3676 delimiter `-- `
+(two hyphens and a trailing space):
+
+- **Plain text:** `-- ` is preserved verbatim with its trailing space (instead of being
+  stripped or converted to an en-dash by Pandoc).
+- **HTML:** the trailing `-- ` block (above any reply quote) is wrapped in a multi-client
+  `<div dir="ltr" class="gmail_signature moz-signature protonmail_signature_block" data-smartmail="gmail_signature">`
+  so Gmail, Thunderbird, and ProtonMail recognize it as a signature without forcing `<pre>`
+  monospace formatting.
 
 ## Sent filing
 
@@ -144,7 +158,7 @@ When `--reply` is used:
 2. `References` appends `<parent-message-id>` to the existing chain.
 3. `Subject` becomes `Re: <original subject>` (preventing duplicated `Re:` prefixes).
 4. `To:` defaults to the sender of the parent message.
-5. If the draft does not already have a quote block, `send-mail` **automatically appends the quoted parent message** formatted for both Gmail HTML and plain text.
+5. If the draft does not already have a quote block, `send-mail` **automatically appends the quoted parent message** formatted for both Gmail HTML and plain text, stripping any existing signature from the parent (`-- ` in plain text or Gmail/Thunderbird/Proton/Roundcube signature containers in HTML).
 
 ### Gmail-Compatible Quoting
 

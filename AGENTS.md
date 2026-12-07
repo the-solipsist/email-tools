@@ -47,6 +47,11 @@ paragraph becomes `<br />`**.
   line so it reflows naturally in email clients, and separate paragraphs with a blank line.
 - **Verify before sending:** run `send-mail --dry-run <file>` and inspect the `text/html`
   part to confirm line breaks and formatting.
+- **Signatures:** a trailing `-- ` separator in Markdown preserves the RFC 3676 `-- `
+  delimiter in `text/plain` and wraps the signature block in a multi-client
+  `<div dir="ltr" class="gmail_signature moz-signature protonmail_signature_block" data-smartmail="gmail_signature">`
+  in `text/html`. When quoting with `--reply`, existing parent signatures (`-- ` and
+  Gmail/Thunderbird/Proton/Roundcube HTML signature blocks) are stripped automatically.
 
 **Raw HTML is also accepted**: pass a `.html`/`.htm` file (or `--html`, a `Format: html`
 header, or a body starting with `<!DOCTYPE html>`/`<html>`). The HTML is sent verbatim and

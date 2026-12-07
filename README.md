@@ -29,8 +29,8 @@ providing battle-tested tools to prevent ad-hoc, fragile email scripts.
 
 3. **Markdown/HTML Email Sending (`send-mail` / `smtp_send.py`)**:
    - Write emails in Markdown (or raw HTML: `.html` file or `--html`) with RFC 822 headers or YAML frontmatter.
-   - Automatically compiles to `multipart/alternative`: a minimal HTML5 document via pandoc plus formatted plain text (`scripts/plain_email.yaml` + `scripts/plain_email.lua`, with pure-Python `scripts/md_plain.py` fallback — `*bold*`, `_italic_`, Setext headings, numbered reference links, space-aligned tables, and unwrapped paragraphs).
-   - Full support for `--reply` and `--reply-all` with RFC 5322 threading headers (`In-Reply-To`, `References`) and quotation blocks.
+   - Automatically compiles to `multipart/alternative`: a minimal HTML5 document via pandoc (with multi-client `gmail_signature` / `moz-signature` / `protonmail_signature_block` wrapping for trailing `-- ` signatures) plus formatted plain text (`scripts/plain_email.yaml` + `scripts/plain_email.lua`, with pure-Python `scripts/md_plain.py` fallback — `*bold*`, `_italic_`, Setext headings, numbered reference links, space-aligned tables, unwrapped paragraphs, and preserved RFC 3676 `-- ` signature delimiters).
+   - Full support for `--reply` and `--reply-all` with RFC 5322 threading headers (`In-Reply-To`, `References`), automatic parent signature stripping, and quotation blocks.
 
 4. **Human-Gated Safe Deletion (`imap_delete.py`)**:
    - AI agents are strictly restricted to `--dry-run` previews.
